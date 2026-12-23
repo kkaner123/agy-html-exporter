@@ -1,0 +1,24 @@
+{
+  "name": "agy-html-exporter",
+  "version": "1.2.0",
+  "description": "Zero-dependency Antigravity plugin with a native side-pane UI, slash command, and CLI to export conversations, selected turns, or single replies to standalone offline HTML.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "check": "node --check scripts/export-html.mjs && node --check sidecars/exporter/main.mjs",
+    "test": "node test/smoke.mjs",
+    "list": "node scripts/export-html.mjs --list",
+    "standalone": "node sidecars/exporter/main.mjs --standalone --open"
+  },
+  "keywords": [
+    "antigravity",
+    "antigravity-plugin",
+    "html-export",
+    "conversation-exporter",
+    "markdown",
+    "offline-html"
+  ]
+}

@@ -1,0 +1,23 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+
+# Exported HTML outputs & temp files
+exports/
+*.html
+!test/fixtures/*.html
+tmp/
+temp/
+*.log
+
+# Environment & secrets
+.env
+.env.*
+*.local
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

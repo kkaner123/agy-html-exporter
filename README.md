@@ -1,0 +1,178 @@
+# agy-html-exporter
+
+<p align="center">
+  <img src="assets/logo.svg" width="96" height="96" alt="agy-html-exporter logo" />
+</p>
+
+<p align="center">
+  <b>零依赖的 Antigravity 对话导出插件</b><br/>
+  把完整对话、任意勾选的轮次或单次回复导出成可离线双击打开的美观单文件 HTML
+</p>
+
+<p align="center">
+  <a href="./README_EN.md">English</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./LICENSE">MIT License</a>
+</p>
+
+---
+
+## 核心特性
+
+- **原生右侧栏 UI 面板（无需对话、零 Token 消耗）**
+  - 自动识别当前正在查看的对话，并支持搜索、切换任意历史对话（最近 100 条）
+  - 可视化勾选任意轮次、一键「全选 / 清空」、一键「导最新回复」，或点击每轮右侧「仅导回复」
+  - 系统原生文件夹选择弹窗（点击 **「浏览…」** 选择保存目录，并自动记住上次路径）
+- **默认只导出回复内容**（更清爽、方便直接阅读与分享）
+  - 可按需取消勾选「仅回复内容」，再自由开启「思考过程（折叠）」「工具调用（折叠）」
+- **真正离线、零外部依赖的 HTML**
+  - 仅依赖 Node.js 18+ 内置模块，无需 `npm install`
+  - 自动剥离 `<USER_REQUEST>` / `<ADDITIONAL_METADATA>` 等内部包装标签
+  - 内置 XSS 安全的 Markdown 渲染：标题、表格、引用、GitHub Alerts、嵌套/任务列表、代码块 + 单遍离线语法高亮 + 一键复制
+  - 本地图片自动转为 Base64 内嵌（单张 ≤ 8 MB，总计 ≤ 24 MB）
+  - 浅色 / 深色主题切换、目录抽屉、打印 / 导出 PDF 样式
+  - **可选在线增强**：默认零网络请求秒开；对话含 LaTeX 公式或 Mermaid 图表时，页面右上角自动提供「增强渲染」按钮，点击后按需加载 KaTeX / Mermaid
+- **三种使用方式**：原生右侧栏面板、`/export-html` 斜杠命令、独立网页版 / CLI 命令行
+
+---
+
+## 安装
+
+### 前置要求
+- **Antigravity** 桌面端
+- **Node.js** `>= 18.0.0`
+
+### Windows（PowerShell）
+```powershell
+git clone https://github.com/<your-username>/agy-html-exporter.git
+cd agy-html-exporter
+.\install.ps1
+```
+
+### macOS / Linux
+```bash
+git clone https://github.com/<your-username>/agy-html-exporter.git
+cd agy-html-exporter
+chmod +x install.sh uninstall.sh
+./install.sh
+```
+
+安装完成后，在 Antigravity 中打开 **Customizations / Plugins**，找到 **HTML Conversation Exporter** 启用（或重启一次 Antigravity 刷新插件面板缓存），即可在右侧栏看到 **HTML Export** 面板。
+
+### 卸载
+- Windows：`.\uninstall.ps1`
+- macOS / Linux：`./uninstall.sh`
+
+---
+
+## 使用方法
+
+### 1. 原生右侧栏面板（推荐）
+打开右侧栏的 **HTML Export** 面板：
+1. 默认已选中当前对话（也可搜索或下拉切换历史对话）。
+2. 勾选需要导出的轮次，或直接点击 **「导最新回复」** / 某轮右侧的 **「仅导回复」**。
+3. 默认勾选 **「仅回复内容」**；如需包含提问、思考或工具调用，取消勾选后再按需开启。
+4. 点击 **「浏览…」** 选择保存目录（未指定时，有工作区默认 `<workspace>/exports`，无工作区默认 `~/Downloads/agy-exports`）。
+5. 点击 **「导出并打开」** 或 **「导出 HTML」**，导出后可直接打开文件、打开目录、复制路径或下载。
+
+### 2. 对话内斜杠命令
+在对话中输入 `/export-html`，或直接用自然语言说明：
+- “把上一次回复导出成 HTML”
+- “把第 2 到 5 轮导出成 HTML 并打开”
+- “把这段完整对话（含思考过程和工具调用）导出成 HTML”
+
+### 3. 独立网页版 / 命令行
+即使不打开 Antigravity，也可以直接运行：
+
+```powershell
+# 启动独立网页版（浏览器打开即可导出）
+npm run standalone
+
+# 列出最近本地对话（自动过滤子代理内部日志）
+node scripts/export-html.mjs --list
+
+# 默认仅导出回复内容
+node scripts/export-html.mjs --conv <conversation-id> --open
+
+# 仅导出最新一条已完成回复
+node scripts/export-html.mjs --conv <conversation-id> --last-reply --open
+
+# 导出第 2~4 轮，包含用户提问
+node scripts/export-html.mjs --conv <conversation-id> --from 2 --to 4 --with-prompt
+
+# 导出完整对话（用户提问 + 折叠思考 + 折叠工具调用）
+node scripts/export-html.mjs --conv <conversation-id> --full-content --open
+```
+
+#### 常用 CLI 参数
+| 参数 | 说明 |
+| :--- | :--- |
+| `--conv, -c <id>` | 指定会话 ID（默认读取 `ANTIGRAVITY_CONVERSATION_ID`） |
+| `--latest` | 自动选择最近更新的本地对话 |
+| `--search, -s <query>` | 按标题或关键词搜索对话 |
+| `--list, -l` | 列出最近对话 |
+| `--mode full\|reply\|range` | 导出模式（未指定时自动推断） |
+| `--last-reply` | 仅导出最新一条已完成回复 |
+| `--turn, -t <n>` | 指定第 N 轮（从 1 开始） |
+| `--from <n> --to <n>` | 指定起止轮次范围（含端点） |
+| `--reply-only` | 仅导出回复内容（默认） |
+| `--with-prompt` | 同时包含用户提问 |
+| `--with-thinking` | 包含折叠的思考过程（隐含 `--with-prompt`） |
+| `--with-tools` | 包含折叠的工具调用与输出（隐含 `--with-prompt`） |
+| `--full-content` | 完整包含提问、思考与工具调用 |
+| `--expand-thinking` / `--expand-tools` | 默认展开思考 / 工具卡片 |
+| `--no-embed-images` | 不将本地图片转为 Base64 内嵌 |
+| `--cdn` | 打开 HTML 时自动从 CDN 渲染 LaTeX 公式和 Mermaid 图表 |
+| `--theme auto\|light\|dark` | 初始页面主题（默认跟随系统） |
+| `--title <text>` | 自定义导出文档标题 |
+| `--out, -o <file>` | 指定输出 HTML 文件完整路径 |
+| `--out-dir <dir>` | 指定输出目录（默认 `~/Downloads/agy-exports`） |
+| `--open` | 导出后自动用默认浏览器打开 |
+
+---
+
+## 限制与说明
+
+- **轮次无硬性上限**：完整读取并解析 `transcript_full.jsonl` 中的全部轮次。
+- **侧栏对话列表**：默认列出最近 **100 条**对话（命令行指定 `--conv` 不受限制）。
+- **单条工具输出**：超过 `20,000` 字符时截断（开启工具调用时生效）。
+- **内嵌本地图片**：单张 ≤ `8 MB`，总计 ≤ `24 MB`（超出则保留原链接）。
+- **代码语法高亮**：单块超过 `60,000` 字符时回退为纯文本显示以保证浏览器流畅。
+
+---
+
+## 目录结构
+
+```text
+agy-html-exporter/
+├── plugin.json                 # Antigravity 插件清单
+├── package.json                # Node 脚本与元信息（零依赖）
+├── assets/logo.svg             # 插件图标
+├── skills/export-html/SKILL.md # /export-html 斜杠命令技能
+├── scripts/export-html.mjs     # 核心解析器、Markdown/HTML 渲染器与 CLI
+├── sidecars/exporter/
+│   ├── sidecar.json            # AUX_PANE 侧栏面板配置
+│   └── main.mjs                # 侧栏本地 HTTP 服务、系统目录弹窗与 UI
+├── test/smoke.mjs              # 零依赖冒烟测试（使用合成数据，无隐私）
+├── install.ps1 / install.sh    # 一键安装脚本
+├── uninstall.ps1 / uninstall.sh# 一键卸载脚本
+└── .github/workflows/ci.yml    # GitHub Actions CI
+```
+
+## 安全设计
+
+- 侧栏服务仅监听 `127.0.0.1` 回环地址。
+- 当由 Antigravity 宿主启动时，所有 `/api/*` 请求均使用 `crypto.timingSafeEqual` 校验 `X-Sidecar-Token`。
+- 会话 ID 严格校验为 `[A-Za-z0-9_-]+`，防止路径穿越。
+- `/api/open`、`/api/open-folder` 与 `/api/download` 仅允许操作当前会话实际导出的文件，拒绝任意路径访问。
+- 导出 HTML 与侧栏 UI 对所有用户/模型文本进行严格转义与 URL 协议过滤，防止 XSS。
+- 目录选择弹窗通过环境变量传递初始路径，避免命令注入。
+
+## 本地测试
+
+```bash
+npm run check   # 语法检查
+npm test        # 合成数据单元测试 + Sidecar 鉴权与接口冒烟测试
+```
+
+## 开源协议
+
+[MIT License](./LICENSE)
