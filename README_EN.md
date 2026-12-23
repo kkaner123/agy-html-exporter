@@ -10,8 +10,30 @@
 </p>
 
 <p align="center">
-  <a href="./README.md">中文文档</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./LICENSE">MIT License</a>
+  <a href="./README.md">中文文档</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./LICENSE">MIT License</a> · <a href="https://github.com/kkaner123/agy-html-exporter/actions">CI</a>
 </p>
+
+---
+
+## Preview
+
+### Workflow Demo
+
+<p align="center">
+  <img src="assets/demo.gif" width="900" alt="agy-html-exporter workflow demo" />
+</p>
+
+### Side-Pane UI (Light / Dark)
+
+| Light Theme | Dark Theme |
+| :---: | :---: |
+| <img src="assets/panel-light.png" width="320" alt="HTML Export side panel light theme" /> | <img src="assets/panel-dark.png" width="320" alt="HTML Export side panel dark theme" /> |
+
+### Exported Standalone HTML
+
+| Reply-Only (Light Theme) | Full Conversation with Collapsed Thinking & Tools (Dark Theme) |
+| :---: | :---: |
+| <img src="assets/export-reply-light.png" width="430" alt="Exported reply-only HTML light theme" /> | <img src="assets/export-full-dark.png" width="430" alt="Exported full conversation HTML dark theme" /> |
 
 ---
 
@@ -30,7 +52,6 @@
   - Local image Base64 embedding (up to 8 MB per image, 24 MB total)
   - Light/dark theme toggle, slide-over TOC drawer, print/PDF stylesheet
   - Optional on-demand CDN button to render **KaTeX** math and **Mermaid** diagrams (zero network requests on open)
-- **Three ways to use**: native AUX_PANE side panel, `/export-html` slash command, or standalone web UI / CLI
 
 ## Installation
 
@@ -55,8 +76,20 @@ Enable **HTML Conversation Exporter** in Antigravity's **Customizations / Plugin
 
 To uninstall: run `.\uninstall.ps1` (Windows) or `./uninstall.sh` (macOS/Linux).
 
-## CLI & Standalone Usage
+## Usage
 
+### 1. Native Side-Pane UI (Recommended)
+1. Open **HTML Export** in the right side pane.
+2. The active conversation is preselected; search or switch conversations via the dropdown.
+3. Check any turns you want, or click **Latest Reply** / per-turn **Reply Only**.
+4. Leave **Reply only** checked for a clean shareable output, or uncheck it to include prompts, thinking, and tool calls.
+5. Click **Browse…** to pick a save folder (persisted automatically).
+6. Click **Export & Open** or **Export HTML**, then use **Open File / Open Folder / Copy Path / Download**.
+
+### 2. Slash Command
+Run `/export-html` in chat or ask naturally (e.g. "export the last reply to HTML").
+
+### 3. Standalone Web UI & CLI
 ```bash
 # Launch standalone browser UI
 npm run standalone

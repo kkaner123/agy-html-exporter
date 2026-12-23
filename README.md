@@ -10,8 +10,30 @@
 </p>
 
 <p align="center">
-  <a href="./README_EN.md">English</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./LICENSE">MIT License</a>
+  <a href="./README_EN.md">English</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./LICENSE">MIT License</a> · <a href="https://github.com/kkaner123/agy-html-exporter/actions">CI</a>
 </p>
+
+---
+
+## 效果预览
+
+### 操作演示（动图）
+
+<p align="center">
+  <img src="assets/demo.gif" width="900" alt="agy-html-exporter workflow demo" />
+</p>
+
+### 右侧栏 UI 面板（浅色 / 深色）
+
+| 浅色主题 | 深色主题 |
+| :---: | :---: |
+| <img src="assets/panel-light.png" width="320" alt="HTML Export side panel light theme" /> | <img src="assets/panel-dark.png" width="320" alt="HTML Export side panel dark theme" /> |
+
+### 导出后的离线单文件 HTML
+
+| 默认仅回复（浅色主题） | 完整对话 · 含折叠思考与工具调用（深色主题） |
+| :---: | :---: |
+| <img src="assets/export-reply-light.png" width="430" alt="Exported reply-only HTML light theme" /> | <img src="assets/export-full-dark.png" width="430" alt="Exported full conversation HTML dark theme" /> |
 
 ---
 
@@ -22,7 +44,7 @@
   - 可视化勾选任意轮次、一键「全选 / 清空」、一键「导最新回复」，或点击每轮右侧「仅导回复」
   - 系统原生文件夹选择弹窗（点击 **「浏览…」** 选择保存目录，并自动记住上次路径）
 - **默认只导出回复内容**（更清爽、方便直接阅读与分享）
-  - 可按需取消勾选「仅回复内容」，再自由开启「思考过程（折叠）」「工具调用（折叠）」
+  - 取消勾选「仅回复内容」后，即可自由开启「思考（折叠）」「工具调用（折叠）」
 - **真正离线、零外部依赖的 HTML**
   - 仅依赖 Node.js 18+ 内置模块，无需 `npm install`
   - 自动剥离 `<USER_REQUEST>` / `<ADDITIONAL_METADATA>` 等内部包装标签
@@ -30,7 +52,6 @@
   - 本地图片自动转为 Base64 内嵌（单张 ≤ 8 MB，总计 ≤ 24 MB）
   - 浅色 / 深色主题切换、目录抽屉、打印 / 导出 PDF 样式
   - **可选在线增强**：默认零网络请求秒开；对话含 LaTeX 公式或 Mermaid 图表时，页面右上角自动提供「增强渲染」按钮，点击后按需加载 KaTeX / Mermaid
-- **三种使用方式**：原生右侧栏面板、`/export-html` 斜杠命令、独立网页版 / CLI 命令行
 
 ---
 
@@ -55,7 +76,7 @@ chmod +x install.sh uninstall.sh
 ./install.sh
 ```
 
-安装完成后，在 Antigravity 中打开 **Customizations / Plugins**，找到 **HTML Conversation Exporter** 启用（或重启一次 Antigravity 刷新插件面板缓存），即可在右侧栏看到 **HTML Export** 面板。
+安装完成后，在 Antigravity 中打开 **Customizations / Plugins**，找到 **HTML Conversation Exporter** 启用（若右侧栏暂未出现面板，重启一次 Antigravity 即可）。
 
 ### 卸载
 - Windows：`.\uninstall.ps1`
@@ -63,42 +84,46 @@ chmod +x install.sh uninstall.sh
 
 ---
 
-## 使用方法
+## 使用方式
 
-### 1. 原生右侧栏面板（推荐）
-打开右侧栏的 **HTML Export** 面板：
-1. 默认已选中当前对话（也可搜索或下拉切换历史对话）。
-2. 勾选需要导出的轮次，或直接点击 **「导最新回复」** / 某轮右侧的 **「仅导回复」**。
-3. 默认勾选 **「仅回复内容」**；如需包含提问、思考或工具调用，取消勾选后再按需开启。
-4. 点击 **「浏览…」** 选择保存目录（未指定时，有工作区默认 `<workspace>/exports`，无工作区默认 `~/Downloads/agy-exports`）。
-5. 点击 **「导出并打开」** 或 **「导出 HTML」**，导出后可直接打开文件、打开目录、复制路径或下载。
+### 方式一：原生右侧栏面板（推荐，零 Token）
+1. 在 Antigravity 右侧栏打开 **HTML Export** 面板。
+2. 默认已选中当前对话；也可通过上方搜索框或下拉菜单切换最近 100 条历史对话。
+3. 选择导出范围：
+   - 勾选需要导出的任意轮次（如 Turn 1、Turn 2）
+   - 或直接点顶部 **「导最新回复」** / 某轮右侧的 **「仅导回复」**
+4. 按需调整选项：
+   - 默认勾选 **「仅回复内容」**，如需包含提问、思考或工具调用，取消勾选后再开启对应选项
+   - 可选「内嵌本地图片」「自动公式/流程图」「页面主题（跟随系统 / 浅色 / 深色）」
+5. 点击保存目录旁的 **「浏览…」** 弹出系统窗口选择文件夹（会自动记住上次目录；未选择时有工作区默认 `<workspace>/exports`，无工作区默认 `~/Downloads/agy-exports`）。
+6. 点击 **「导出并打开」** 或 **「导出 HTML」**；导出后支持一键 **打开文件 / 打开目录 / 复制路径 / 下载**。
 
-### 2. 对话内斜杠命令
+### 方式二：对话内斜杠命令
 在对话中输入 `/export-html`，或直接用自然语言说明：
 - “把上一次回复导出成 HTML”
 - “把第 2 到 5 轮导出成 HTML 并打开”
 - “把这段完整对话（含思考过程和工具调用）导出成 HTML”
 
-### 3. 独立网页版 / 命令行
-即使不打开 Antigravity，也可以直接运行：
+### 方式三：独立网页版 / 命令行
+无需打开 Antigravity 也可以直接使用：
 
 ```powershell
-# 启动独立网页版（浏览器打开即可导出）
+# 1) 启动独立网页版（浏览器打开即可点选导出）
 npm run standalone
 
-# 列出最近本地对话（自动过滤子代理内部日志）
+# 2) 列出最近本地对话（自动过滤子代理内部日志）
 node scripts/export-html.mjs --list
 
-# 默认仅导出回复内容
+# 3) 默认仅导出回复内容
 node scripts/export-html.mjs --conv <conversation-id> --open
 
-# 仅导出最新一条已完成回复
+# 4) 仅导出最新一条已完成回复
 node scripts/export-html.mjs --conv <conversation-id> --last-reply --open
 
-# 导出第 2~4 轮，包含用户提问
+# 5) 导出第 2~4 轮，包含用户提问
 node scripts/export-html.mjs --conv <conversation-id> --from 2 --to 4 --with-prompt
 
-# 导出完整对话（用户提问 + 折叠思考 + 折叠工具调用）
+# 6) 导出完整对话（用户提问 + 折叠思考 + 折叠工具调用）
 node scripts/export-html.mjs --conv <conversation-id> --full-content --open
 ```
 
@@ -129,13 +154,11 @@ node scripts/export-html.mjs --conv <conversation-id> --full-content --open
 
 ---
 
-## 限制与说明
+## 常见问题
 
-- **轮次无硬性上限**：完整读取并解析 `transcript_full.jsonl` 中的全部轮次。
-- **侧栏对话列表**：默认列出最近 **100 条**对话（命令行指定 `--conv` 不受限制）。
-- **单条工具输出**：超过 `20,000` 字符时截断（开启工具调用时生效）。
-- **内嵌本地图片**：单张 ≤ `8 MB`，总计 ≤ `24 MB`（超出则保留原链接）。
-- **代码语法高亮**：单块超过 `60,000` 字符时回退为纯文本显示以保证浏览器流畅。
+- **轮次有上限吗？** 没有硬性上限，会读取并解析 `transcript_full.jsonl` 中的全部轮次。
+- **单文件体积限制？** 开启工具调用时单条工具输出截断为 `20,000` 字符；内嵌图片单张 ≤ `8 MB`、总计 ≤ `24 MB`；单块代码高亮 > `60,000` 字符时回退为纯文本显示。
+- **更新插件后右侧栏仍是旧界面？** 在 **Customizations / Plugins** 中将 `agy-html-exporter` 关闭再重新开启（或重启 Antigravity）即可重启后台 sidecar 进程。
 
 ---
 
@@ -143,18 +166,24 @@ node scripts/export-html.mjs --conv <conversation-id> --full-content --open
 
 ```text
 agy-html-exporter/
-├── plugin.json                 # Antigravity 插件清单
-├── package.json                # Node 脚本与元信息（零依赖）
-├── assets/logo.svg             # 插件图标
-├── skills/export-html/SKILL.md # /export-html 斜杠命令技能
-├── scripts/export-html.mjs     # 核心解析器、Markdown/HTML 渲染器与 CLI
+├── plugin.json                  # Antigravity 插件清单
+├── package.json                 # Node 脚本与元信息（零依赖）
+├── assets/
+│   ├── logo.svg                 # 插件图标
+│   ├── demo.gif                 # 操作演示动图
+│   ├── panel-light.png          # 右侧栏浅色截图
+│   ├── panel-dark.png           # 右侧栏深色截图
+│   ├── export-reply-light.png   # 导出结果（仅回复·浅色）
+│   └── export-full-dark.png     # 导出结果（完整·深色）
+├── skills/export-html/SKILL.md  # /export-html 斜杠命令技能
+├── scripts/export-html.mjs      # 核心解析器、Markdown/HTML 渲染器与 CLI
 ├── sidecars/exporter/
-│   ├── sidecar.json            # AUX_PANE 侧栏面板配置
-│   └── main.mjs                # 侧栏本地 HTTP 服务、系统目录弹窗与 UI
-├── test/smoke.mjs              # 零依赖冒烟测试（使用合成数据，无隐私）
-├── install.ps1 / install.sh    # 一键安装脚本
-├── uninstall.ps1 / uninstall.sh# 一键卸载脚本
-└── .github/workflows/ci.yml    # GitHub Actions CI
+│   ├── sidecar.json             # AUX_PANE 侧栏面板配置
+│   └── main.mjs                 # 侧栏本地 HTTP 服务、系统目录弹窗与 UI
+├── test/smoke.mjs               # 零依赖冒烟测试（使用合成数据，无隐私）
+├── install.ps1 / install.sh     # 一键安装脚本
+├── uninstall.ps1 / uninstall.sh # 一键卸载脚本
+└── .github/workflows/ci.yml     # GitHub Actions CI
 ```
 
 ## 安全设计
