@@ -29,29 +29,38 @@
 | :---: | :---: |
 | <img src="assets/panel-light.png" width="320" alt="HTML Export side panel light theme" /> | <img src="assets/panel-dark.png" width="320" alt="HTML Export side panel dark theme" /> |
 
-### 导出后的离线单文件 HTML
+### 导出后的离线单文件 HTML（交互阅读增强）
 
-| 默认仅回复（浅色主题） | 完整对话 · 含折叠思考与工具调用（深色主题） |
+| 默认仅回复 · 浅色主题（进度条 / 排版 / 复制 MD） | 完整对话 · 深色主题（全文搜索高亮 + 书签） |
 | :---: | :---: |
 | <img src="assets/export-reply-light.png" width="430" alt="Exported reply-only HTML light theme" /> | <img src="assets/export-full-dark.png" width="430" alt="Exported full conversation HTML dark theme" /> |
+
+### 批量归档导航总览（`index.html`）
+
+<p align="center">
+  <img src="assets/archive-index.png" width="880" alt="Searchable offline archive index.html" />
+</p>
 
 ---
 
 ## 核心特性
 
 - **原生右侧栏 UI 面板（无需对话、零 Token 消耗）**
-  - 自动识别当前正在查看的对话，并支持搜索、切换任意历史对话（最近 100 条）
-  - 可视化勾选任意轮次、一键「全选 / 清空」、一键「导最新回复」，或点击每轮右侧「仅导回复」
-  - 系统原生文件夹选择弹窗（点击 **「浏览…」** 选择保存目录，并自动记住上次路径）
-- **默认只导出回复内容**（更清爽、方便直接阅读与分享）
+  - **双模式标签页**：「单对话导出」与「批量归档」
+  - 自动识别当前对话，支持搜索、切换最近 100 条历史对话
+  - 可视化勾选任意轮次、一键「全选 / 清空」、一键「导最新回复」，或每轮右侧「仅导回复」
+  - 支持**自定义标题与副标题**、系统原生文件夹选择弹窗（**「浏览…」**）并记住上次路径
+- **多格式一键导出（HTML / Markdown / JSON）**
+  - 同一个面板内可多选格式一次输出 `.html`、`.md`（含 YAML Frontmatter）、`.json`（`schemaVersion: "1.3"`）
+- **多对话批量归档 + 可搜索导航页 `index.html`**
+  - 勾选多条历史对话一键导出到同一目录，自动生成便携、离线、可按关键词搜索 / 按格式筛选 / 排序的 `index.html`
+- **默认只导出回复内容**（更清爽、方便阅读与分享）
   - 取消勾选「仅回复内容」后，即可自由开启「思考（折叠）」「工具调用（折叠）」
-- **真正离线、零外部依赖的 HTML**
-  - 仅依赖 Node.js 18+ 内置模块，无需 `npm install`
-  - 自动剥离 `<USER_REQUEST>` / `<ADDITIONAL_METADATA>` 等内部包装标签
-  - 内置 XSS 安全的 Markdown 渲染：标题、表格、引用、GitHub Alerts、嵌套/任务列表、代码块 + 单遍离线语法高亮 + 一键复制
-  - 本地图片自动转为 Base64 内嵌（单张 ≤ 8 MB，总计 ≤ 24 MB）
-  - 浅色 / 深色主题切换、目录抽屉、打印 / 导出 PDF 样式
-  - **可选在线增强**：默认零网络请求秒开；对话含 LaTeX 公式或 Mermaid 图表时，页面右上角自动提供「增强渲染」按钮，点击后按需加载 KaTeX / Mermaid
+- **交互式离线阅读增强**
+  - 顶部**阅读进度条**、**全文搜索高亮**（`Ctrl+K` 或 `/`）、`A-`/`A+` 字号与 `窄`/`标准`/`宽` 行宽调节
+  - **离线书签收藏**（`☆ 书签`，按会话存入 `localStorage` 并汇总在目录抽屉中）
+  - 顶部一键 **「复制 MD」**、每轮一键复制 **「MD」/「文本」**
+  - 零 npm 依赖，自动内嵌本地图片为 Base64，可选按需按钮加载 KaTeX / Mermaid
 
 ---
 
@@ -147,8 +156,12 @@ node scripts/export-html.mjs --conv <conversation-id> --full-content --open
 | `--no-embed-images` | 不将本地图片转为 Base64 内嵌 |
 | `--cdn` | 打开 HTML 时自动从 CDN 渲染 LaTeX 公式和 Mermaid 图表 |
 | `--theme auto\|light\|dark` | 初始页面主题（默认跟随系统） |
+| `--format, -f html\|md\|json` | 导出格式（默认 `html`，支持 Markdown 与结构化 JSON） |
 | `--title <text>` | 自定义导出文档标题 |
-| `--out, -o <file>` | 指定输出 HTML 文件完整路径 |
+| `--subtitle <text>` | 自定义副标题（显示在标题下方） |
+| `--batch <id1,id2,...>` | 批量导出多条对话并生成可搜索的 `index.html` 归档页 |
+| `--no-index` | 批量导出时不生成 `index.html` |
+| `--out, -o <file>` | 指定输出文件完整路径 |
 | `--out-dir <dir>` | 指定输出目录（默认 `~/Downloads/agy-exports`） |
 | `--open` | 导出后自动用默认浏览器打开 |
 
@@ -174,7 +187,8 @@ agy-html-exporter/
 │   ├── panel-light.png          # 右侧栏浅色截图
 │   ├── panel-dark.png           # 右侧栏深色截图
 │   ├── export-reply-light.png   # 导出结果（仅回复·浅色）
-│   └── export-full-dark.png     # 导出结果（完整·深色）
+│   ├── export-full-dark.png     # 导出结果（完整·深色·搜索高亮）
+│   └── archive-index.png        # 批量归档索引页 index.html
 ├── skills/export-html/SKILL.md  # /export-html 斜杠命令技能
 ├── scripts/export-html.mjs      # 核心解析器、Markdown/HTML 渲染器与 CLI
 ├── sidecars/exporter/

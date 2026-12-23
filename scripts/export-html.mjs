@@ -40,7 +40,11 @@ function parseArgs(argv) {
     embedImages: true,
     cdn: false,
     theme: 'auto', // auto | light | dark
+    format: 'html', // html | md | json
     title: '',
+    subtitle: '',
+    batch: '',
+    batchIndex: true,
     out: '',
     outDir: '',
     open: false,
@@ -160,6 +164,25 @@ function parseArgs(argv) {
       case '--title':
         opts.title = next();
         break;
+      case '--subtitle':
+        opts.subtitle = next();
+        break;
+      case '--format':
+      case '-f': {
+        const fmt = next().toLowerCase();
+        const normalized = fmt === 'markdown' ? 'md' : fmt;
+        if (!['html', 'md', 'json'].includes(normalized)) {
+          throw new Error(`Invalid --format: ${fmt} (expected html|md|json)`);
+        }
+        opts.format = normalized;
+        break;
+      }
+      case '--batch':
+        opts.batch = next();
+        break;
+      case '--no-index':
+        opts.batchIndex = false;
+        break;
       case '--out':
       case '-o':
         opts.out = next();
@@ -207,7 +230,11 @@ Scope Selection:
   --no-embed-images     Do not inline local images as Base64 data URIs
   --cdn                 Auto-load KaTeX & Mermaid from CDN on open (default: on-demand button)
   --theme <mode>        auto | light | dark (default: auto)
-  --title <text>        Override HTML document title
+  --format, -f <fmt>    html | md | json (default: html)
+  --title <text>        Override document title
+  --subtitle <text>     Optional subtitle shown below title
+  --batch <id1,id2,...> Batch export multiple conversations + index.html
+  --no-index            Skip generating index.html during --batch
 
 Output:
   --out, -o <file>      Exact output HTML file path
@@ -1175,6 +1202,7 @@ function renderMediaList(media, imageEmbedder) {
 function buildHtml(data) {
   const {
     title,
+    subtitle,
     convId,
     scopeLabel,
     turns,
@@ -1187,17 +1215,23 @@ function buildHtml(data) {
     hasMath,
     hasMermaid,
     tocItems,
+    fullMarkdown,
+    turnMarkdownMap,
   } = data;
 
   const showThinkingToggle = opts.includeThinking && totalThinkingCount > 0;
   const showToolsToggle = opts.includeTools && totalToolCount > 0;
-  const showToc = tocItems.length > 1;
+  const showToc = tocItems.length > 0;
   const initialThemeAttr = opts.theme === 'auto' ? '' : ` data-theme="${opts.theme}"`;
   const cdnScriptBlock = opts.cdn && (hasMath || hasMermaid)
     ? `<script>window.addEventListener('DOMContentLoaded', () => { if (window.__agyEnhance) window.__agyEnhance(true); });</script>`
     : '';
-
   const needsEnhanceBtn = hasMath || hasMermaid;
+  const rawPayloadJson = safeJsonForScript({
+    convId,
+    fullMarkdown: fullMarkdown || '',
+    turns: turnMarkdownMap || {},
+  });
 
   return `<!DOCTYPE html>
 <html lang="zh-CN"${initialThemeAttr}>
@@ -1778,10 +1812,160 @@ function buildHtml(data) {
     border-radius: 12px;
   }
 
+  /* v1.3.0 Interactive Reader Enhancements */
+  :root {
+    --reader-font-size: 15.5px;
+    --reader-max-width: 880px;
+  }
+  body { font-size: var(--reader-font-size); }
+  .container { max-width: var(--reader-max-width); transition: max-width .18s ease; }
+  .hero-subtitle {
+    margin: 0 0 10px;
+    font-size: 15px;
+    color: var(--text-muted);
+    line-height: 1.55;
+  }
+  .reading-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2.5px;
+    background: transparent;
+    pointer-events: none;
+  }
+  .reading-progress-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--user-accent) 75%, var(--accent)));
+    transition: width .08s linear;
+  }
+  .search-bar {
+    position: sticky;
+    top: 50px;
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 20px;
+    background: color-mix(in srgb, var(--surface) 95%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .search-bar[hidden] { display: none !important; }
+  .search-input {
+    flex: 1;
+    max-width: 420px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text);
+    padding: 5px 10px;
+    font-size: 13px;
+    outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+  .search-count { font-size: 12px; color: var(--text-subtle); min-width: 48px; }
+  mark.agy-hit {
+    background: rgba(250, 204, 21, 0.42);
+    color: inherit;
+    border-radius: 3px;
+    padding: 0 1px;
+  }
+  mark.agy-hit.current {
+    background: #f59e0b;
+    color: #0f172a;
+    outline: 1.5px solid #d97706;
+  }
+  .reader-popover {
+    position: fixed;
+    top: 56px;
+    right: 16px;
+    z-index: 45;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 220px;
+  }
+  .reader-popover[hidden] { display: none !important; }
+  .reader-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  .seg-group { display: inline-flex; gap: 4px; }
+  .seg-btn {
+    border: 1px solid var(--border);
+    background: var(--surface-muted);
+    color: var(--text-muted);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .seg-btn.active {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .msg-header-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .msg-action-btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-subtle);
+    font-size: 11.5px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .msg-action-btn:hover {
+    background: var(--surface-muted);
+    color: var(--text);
+    border-color: var(--border);
+  }
+  .msg-action-btn.bookmarked {
+    color: #d97706;
+    background: rgba(245, 158, 11, 0.12);
+    border-color: rgba(245, 158, 11, 0.35);
+    font-weight: 600;
+  }
+  .toc-section-title {
+    padding: 8px 10px 4px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-subtle);
+  }
+  .toc-bm-empty {
+    padding: 4px 10px 8px;
+    font-size: 12px;
+    color: var(--text-subtle);
+  }
+
   @media (max-width: 640px) {
-    .topbar { padding: 8px 12px; }
+    .topbar { padding: 8px 12px; flex-wrap: wrap; }
     .scope-badge { display: none; }
     .btn { padding: 4px 8px; font-size: 12px; }
+    .search-bar { padding: 7px 12px; top: 46px; }
     .container { padding: 18px 12px 48px; }
     .msg-body { padding: 14px 14px 16px; }
     .hero h1 { font-size: 21px; }
@@ -1789,7 +1973,7 @@ function buildHtml(data) {
 
   @media print {
     body { background: #fff !important; color: #000 !important; }
-    .topbar, .toc-backdrop, .toc-drawer, .copy-btn { display: none !important; }
+    .topbar, .search-bar, .reader-popover, .toc-backdrop, .toc-drawer, .copy-btn, .msg-action-btn { display: none !important; }
     .container { max-width: 100%; padding: 0; }
     .msg { box-shadow: none !important; break-inside: avoid; }
     .card-content { max-height: none !important; overflow: visible !important; }
@@ -1804,23 +1988,57 @@ function buildHtml(data) {
     <span class="scope-badge">${escapeHtml(scopeLabel)}</span>
   </div>
   <div class="topbar-actions">
+    <button class="btn" type="button" id="btn-search" title="全文搜索 (Ctrl+K)">搜索</button>
     ${showToc ? `<button class="btn" type="button" id="btn-toc">目录</button>` : ''}
+    <button class="btn" type="button" id="btn-reader" title="字号与宽度">排版</button>
+    <button class="btn" type="button" id="btn-copy-all-md" title="复制全文 Markdown">复制 MD</button>
     ${showThinkingToggle ? `<button class="btn active" type="button" id="btn-thinking">思考</button>` : ''}
     ${showToolsToggle ? `<button class="btn active" type="button" id="btn-tools">工具</button>` : ''}
     ${needsEnhanceBtn ? `<button class="btn" type="button" id="btn-enhance">增强渲染</button>` : ''}
     <button class="btn" type="button" id="btn-print">打印</button>
     <button class="btn" type="button" id="btn-theme">主题</button>
   </div>
+  <div class="reading-progress" aria-hidden="true"><div class="reading-progress-fill" id="reading-progress-fill"></div></div>
 </header>
+
+<div class="search-bar" id="search-bar" hidden>
+  <input class="search-input" id="search-input" type="search" placeholder="搜索本页内容… (Enter 下一个，Esc 关闭)" />
+  <span class="search-count" id="search-count"></span>
+  <button class="btn" type="button" id="btn-search-prev">上一个</button>
+  <button class="btn" type="button" id="btn-search-next">下一个</button>
+  <button class="btn" type="button" id="btn-search-close">关闭</button>
+</div>
+
+<div class="reader-popover" id="reader-popover" hidden>
+  <div class="reader-row">
+    <span>字号</span>
+    <div class="seg-group">
+      <button class="seg-btn" type="button" id="btn-font-dec">A-</button>
+      <span id="font-size-label" style="min-width:34px;text-align:center;line-height:24px;">15.5</span>
+      <button class="seg-btn" type="button" id="btn-font-inc">A+</button>
+    </div>
+  </div>
+  <div class="reader-row">
+    <span>宽度</span>
+    <div class="seg-group">
+      <button class="seg-btn" type="button" data-width="720px">窄</button>
+      <button class="seg-btn" type="button" data-width="880px">标准</button>
+      <button class="seg-btn" type="button" data-width="1120px">宽</button>
+    </div>
+  </div>
+</div>
 
 ${showToc ? `
 <div class="toc-backdrop" id="toc-backdrop"></div>
 <aside class="toc-drawer" aria-label="目录">
   <div class="toc-header">
-    <span>目录导航</span>
+    <span>目录与书签</span>
     <button class="btn" type="button" id="btn-toc-close">关闭</button>
   </div>
   <nav class="toc-list">
+    <div class="toc-section-title">我的书签</div>
+    <div id="toc-bookmarks"><div class="toc-bm-empty">点击消息右上角「书签」即可收藏到此处（离线保存）</div></div>
+    <div class="toc-section-title">内容导航</div>
     ${tocItems.map((it) => `<a class="toc-link${it.sub ? ' sub' : ''}" href="#${escapeAttr(it.id)}">${escapeHtml(it.label)}</a>`).join('\n    ')}
   </nav>
 </aside>
@@ -1829,6 +2047,7 @@ ${showToc ? `
 <main class="container">
   <section class="hero">
     <h1>${escapeHtml(title)}</h1>
+    ${subtitle ? `<p class="hero-subtitle">${escapeHtml(subtitle)}</p>` : ''}
     <div class="hero-meta">
       <span><strong>范围：</strong>${escapeHtml(scopeLabel)}</span>
       <span><strong>导出时间：</strong>${escapeHtml(exportedAt)}</span>
@@ -1841,9 +2060,11 @@ ${showToc ? `
 
   <footer class="footer">
     <span>Conversation ID: <code>${escapeHtml(convId)}</code></span>
-    <span>由 agy-html-exporter 生成（离线自包含 HTML）</span>
+    <span>由 agy-html-exporter 生成（离线自包含 HTML · v1.3.0）</span>
   </footer>
 </main>
+
+<script type="application/json" id="agy-export-payload">${rawPayloadJson}</script>
 
 <script>
 (function () {
@@ -1992,6 +2213,262 @@ ${showToc ? `
     }
   };
   document.getElementById('btn-enhance')?.addEventListener('click', () => window.__agyEnhance(false));
+
+  // Payload for Copy Markdown / Bookmarks
+  let payload = { convId: '', fullMarkdown: '', turns: {} };
+  try {
+    const rawEl = document.getElementById('agy-export-payload');
+    if (rawEl) payload = JSON.parse(rawEl.textContent || '{}');
+  } catch {}
+
+  document.getElementById('btn-copy-all-md')?.addEventListener('click', (e) => {
+    copyText(payload.fullMarkdown || '', e.currentTarget);
+  });
+  document.querySelectorAll('[data-copy-turn-md]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = btn.getAttribute('data-copy-turn-md');
+      copyText((payload.turns && payload.turns[idx]) || '', btn);
+    });
+  });
+  document.querySelectorAll('[data-copy-turn-text]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const bodyEl = btn.closest('.msg')?.querySelector('.msg-body');
+      copyText(bodyEl ? bodyEl.innerText.trim() : '', btn);
+    });
+  });
+
+  // Reading progress bar
+  const progressFill = document.getElementById('reading-progress-fill');
+  function updateProgress() {
+    if (!progressFill) return;
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    const pct = h > 0 ? Math.min(100, Math.max(0, (window.scrollY / h) * 100)) : 100;
+    progressFill.style.width = pct.toFixed(1) + '%';
+  }
+  window.addEventListener('scroll', updateProgress, { passive: true });
+  window.addEventListener('resize', updateProgress, { passive: true });
+  updateProgress();
+
+  // Reader typography controls (font size + width)
+  const PREFS_KEY = 'agy_reader_prefs';
+  let prefs = { fontSize: 15.5, width: '880px' };
+  try {
+    const savedPrefs = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null');
+    if (savedPrefs && typeof savedPrefs === 'object') {
+      if (Number.isFinite(savedPrefs.fontSize)) prefs.fontSize = Math.min(21, Math.max(13, savedPrefs.fontSize));
+      if (['720px', '880px', '1120px'].includes(savedPrefs.width)) prefs.width = savedPrefs.width;
+    }
+  } catch {}
+  const fontLabel = document.getElementById('font-size-label');
+  function applyPrefs() {
+    root.style.setProperty('--reader-font-size', prefs.fontSize + 'px');
+    root.style.setProperty('--reader-max-width', prefs.width);
+    if (fontLabel) fontLabel.textContent = String(prefs.fontSize);
+    document.querySelectorAll('[data-width]').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-width') === prefs.width);
+    });
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
+  }
+  applyPrefs();
+  const readerPop = document.getElementById('reader-popover');
+  document.getElementById('btn-reader')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (readerPop) readerPop.hidden = !readerPop.hidden;
+  });
+  document.addEventListener('click', (e) => {
+    if (readerPop && !readerPop.hidden && !readerPop.contains(e.target) && e.target.id !== 'btn-reader') {
+      readerPop.hidden = true;
+    }
+  });
+  document.getElementById('btn-font-dec')?.addEventListener('click', () => {
+    prefs.fontSize = Math.max(13, Math.round((prefs.fontSize - 0.5) * 10) / 10);
+    applyPrefs();
+  });
+  document.getElementById('btn-font-inc')?.addEventListener('click', () => {
+    prefs.fontSize = Math.min(21, Math.round((prefs.fontSize + 0.5) * 10) / 10);
+    applyPrefs();
+  });
+  document.querySelectorAll('[data-width]').forEach((b) => {
+    b.addEventListener('click', () => {
+      prefs.width = b.getAttribute('data-width') || '880px';
+      applyPrefs();
+    });
+  });
+
+  // Offline Bookmarks (localStorage)
+  const BM_KEY = 'agy_bm_' + (payload.convId || 'default');
+  let bookmarks = [];
+  try {
+    const rawBm = JSON.parse(localStorage.getItem(BM_KEY) || '[]');
+    if (Array.isArray(rawBm)) bookmarks = rawBm;
+  } catch {}
+  function saveBookmarks() {
+    try { localStorage.setItem(BM_KEY, JSON.stringify(bookmarks)); } catch {}
+  }
+  function renderBookmarks() {
+    document.querySelectorAll('[data-bookmark-turn]').forEach((btn) => {
+      const id = btn.getAttribute('data-bookmark-turn');
+      const on = bookmarks.some((x) => x.id === id);
+      btn.classList.toggle('bookmarked', on);
+      btn.textContent = on ? '★ 已收藏' : '☆ 书签';
+    });
+    const host = document.getElementById('toc-bookmarks');
+    if (!host) return;
+    host.innerHTML = '';
+    if (bookmarks.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'toc-bm-empty';
+      empty.textContent = '点击消息右上角「书签」即可收藏到此处（离线保存）';
+      host.appendChild(empty);
+      return;
+    }
+    for (const bm of bookmarks) {
+      const a = document.createElement('a');
+      a.className = 'toc-link';
+      a.href = '#turn-' + bm.id;
+      a.textContent = '★ ' + bm.label;
+      a.addEventListener('click', () => toggleToc(false));
+      host.appendChild(a);
+    }
+  }
+  document.querySelectorAll('[data-bookmark-turn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-bookmark-turn');
+      const idx = bookmarks.findIndex((x) => x.id === id);
+      if (idx >= 0) {
+        bookmarks.splice(idx, 1);
+      } else {
+        const label = btn.getAttribute('data-bookmark-label') || ('Turn ' + id);
+        bookmarks.push({ id, label });
+      }
+      saveBookmarks();
+      renderBookmarks();
+    });
+  });
+  renderBookmarks();
+
+  // Full-text Search with match highlighting
+  const searchBar = document.getElementById('search-bar');
+  const searchInput = document.getElementById('search-input');
+  const searchCount = document.getElementById('search-count');
+  let hits = [];
+  let hitIdx = -1;
+
+  function clearHighlights() {
+    document.querySelectorAll('mark.agy-hit').forEach((m) => {
+      const parent = m.parentNode;
+      if (parent) {
+        parent.replaceChild(document.createTextNode(m.textContent || ''), m);
+        parent.normalize();
+      }
+    });
+    hits = [];
+    hitIdx = -1;
+    if (searchCount) searchCount.textContent = '';
+  }
+
+  function focusHit(nextIdx) {
+    if (!hits.length) {
+      if (searchCount) searchCount.textContent = searchInput?.value.trim() ? '0 / 0' : '';
+      return;
+    }
+    if (hitIdx >= 0 && hits[hitIdx]) hits[hitIdx].classList.remove('current');
+    hitIdx = (nextIdx + hits.length) % hits.length;
+    const target = hits[hitIdx];
+    // Expand collapsed details containing this hit
+    let cur = target.parentElement;
+    while (cur) {
+      if (cur.tagName === 'DETAILS') cur.open = true;
+      cur = cur.parentElement;
+    }
+    target.classList.add('current');
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (searchCount) searchCount.textContent = (hitIdx + 1) + ' / ' + hits.length;
+  }
+
+  function runSearch() {
+    clearHighlights();
+    const q = (searchInput?.value || '').trim();
+    if (!q) return;
+    const qLower = q.toLowerCase();
+    const nodesToHighlight = [];
+    document.querySelectorAll('.msg-body').forEach((container) => {
+      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          if (!node.nodeValue || !node.nodeValue.toLowerCase().includes(qLower)) return NodeFilter.FILTER_REJECT;
+          const tag = node.parentElement?.tagName;
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'BUTTON') return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      });
+      let n;
+      while ((n = walker.nextNode())) nodesToHighlight.push(n);
+    });
+    for (const node of nodesToHighlight) {
+      const text = node.nodeValue || '';
+      const lower = text.toLowerCase();
+      let pos = 0;
+      const frag = document.createDocumentFragment();
+      while (pos < text.length) {
+        const found = lower.indexOf(qLower, pos);
+        if (found === -1) {
+          frag.appendChild(document.createTextNode(text.slice(pos)));
+          break;
+        }
+        if (found > pos) frag.appendChild(document.createTextNode(text.slice(pos, found)));
+        const mark = document.createElement('mark');
+        mark.className = 'agy-hit';
+        mark.textContent = text.slice(found, found + q.length);
+        frag.appendChild(mark);
+        hits.push(mark);
+        pos = found + q.length;
+      }
+      node.parentNode?.replaceChild(frag, node);
+    }
+    focusHit(0);
+  }
+
+  function openSearch() {
+    if (!searchBar) return;
+    searchBar.hidden = false;
+    searchInput?.focus();
+    searchInput?.select();
+  }
+  function closeSearch() {
+    if (!searchBar) return;
+    searchBar.hidden = true;
+    clearHighlights();
+  }
+  document.getElementById('btn-search')?.addEventListener('click', () => {
+    if (searchBar?.hidden) openSearch(); else closeSearch();
+  });
+  document.getElementById('btn-search-close')?.addEventListener('click', closeSearch);
+  document.getElementById('btn-search-next')?.addEventListener('click', () => focusHit(hitIdx + 1));
+  document.getElementById('btn-search-prev')?.addEventListener('click', () => focusHit(hitIdx - 1));
+  let searchTimer = null;
+  searchInput?.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 120);
+  });
+  searchInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      focusHit(e.shiftKey ? hitIdx - 1 : hitIdx + 1);
+    } else if (e.key === 'Escape') {
+      closeSearch();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openSearch();
+    } else if (e.key === '/' && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'TEXTAREA') {
+      e.preventDefault();
+      openSearch();
+    } else if (e.key === 'Escape' && searchBar && !searchBar.hidden) {
+      closeSearch();
+    }
+  });
 })();
 </script>
 ${cdnScriptBlock}
@@ -2026,11 +2503,18 @@ function renderTurnHtml(turn) {
     turn.finalReplyTime ? escapeHtml(formatLocalTime(turn.finalReplyTime)) : '',
   ].filter(Boolean).join(' · ');
 
+  const bmLabel = escapeAttr(truncate(turn.bookmarkLabel || `Turn ${turn.index}`, 26));
+
   const assistantSection = `
     <article class="msg msg-assistant">
       <div class="msg-header">
         <span class="role-pill"><span class="dot"></span>Antigravity${turn.showUser ? '' : ` · 第 ${turn.index} 轮回复`}</span>
-        ${assistantMeta ? `<span>${assistantMeta}</span>` : ''}
+        <span class="msg-header-right">
+          ${assistantMeta ? `<span>${assistantMeta}</span>` : ''}
+          <button class="msg-action-btn" type="button" data-copy-turn-md="${turn.index}" title="复制本轮 Markdown">MD</button>
+          <button class="msg-action-btn" type="button" data-copy-turn-text="${turn.index}" title="复制本轮纯文本">文本</button>
+          <button class="msg-action-btn" type="button" data-bookmark-turn="${turn.index}" data-bookmark-label="${bmLabel}" title="离线收藏本轮">☆ 书签</button>
+        </span>
       </div>
       <div class="msg-body">
         ${activityHtml}
@@ -2085,6 +2569,300 @@ function openFolder(targetPath) {
   }
 }
 
+function safeJsonForScript(obj) {
+  return JSON.stringify(obj)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function buildMarkdownExport({ title, subtitle, convId, scopeLabel, exportedAt, allModels, totalTokens, selectedTurns, opts }) {
+  const lines = [];
+  lines.push('---');
+  lines.push(`title: ${JSON.stringify(title)}`);
+  if (subtitle) lines.push(`subtitle: ${JSON.stringify(subtitle)}`);
+  lines.push(`conversation_id: ${JSON.stringify(convId)}`);
+  lines.push(`scope: ${JSON.stringify(scopeLabel)}`);
+  lines.push(`exported_at: ${JSON.stringify(exportedAt)}`);
+  if (allModels.length) lines.push(`models: ${JSON.stringify(allModels)}`);
+  if (totalTokens.input || totalTokens.output) {
+    lines.push(`tokens: { input: ${totalTokens.input}, output: ${totalTokens.output} }`);
+  }
+  lines.push('---', '');
+  lines.push(`# ${title}`);
+  if (subtitle) lines.push('', `> ${subtitle}`);
+  lines.push('');
+
+  for (const t of selectedTurns) {
+    if (selectedTurns.length > 1) {
+      lines.push(`## Turn ${t.index}`, '');
+    }
+    if (!opts.replyOnly && t.userText) {
+      lines.push('### User', '', t.userText, '');
+    }
+    if (!opts.replyOnly) {
+      if (opts.includeThinking) {
+        for (const act of t.activity) {
+          if (act.kind === 'thinking') {
+            lines.push('<details>', '<summary>Thinking</summary>', '', '```text', act.text, '```', '</details>', '');
+          }
+        }
+      }
+      if (opts.includeTools) {
+        for (const act of t.activity) {
+          if (act.kind === 'tool') {
+            lines.push('<details>', `<summary>Tool: ${act.name}</summary>`, '');
+            if (act.formattedArgs && act.formattedArgs !== '{}') {
+              lines.push('```json', act.formattedArgs, '```', '');
+            }
+            if (act.output !== null) {
+              const capped = act.output.length > MAX_TOOL_OUTPUT_CHARS
+                ? act.output.slice(0, MAX_TOOL_OUTPUT_CHARS) + '\n…(truncated)'
+                : act.output;
+              lines.push('```text', capped, '```', '');
+            }
+            lines.push('</details>', '');
+          }
+        }
+      }
+    }
+    if (!opts.replyOnly) lines.push('### Antigravity', '');
+    lines.push(t.finalReply || '（此轮暂无最终文本回复）', '');
+  }
+  return lines.join('\n').trimEnd() + '\n';
+}
+
+function buildJsonExport({ title, subtitle, convId, scopeLabel, exportedAt, allModels, totalTokens, selectedTurns, opts }) {
+  return JSON.stringify({
+    schemaVersion: '1.3',
+    title,
+    subtitle: subtitle || undefined,
+    conversationId: convId,
+    scope: scopeLabel,
+    exportedAt,
+    models: allModels,
+    tokens: totalTokens,
+    options: {
+      replyOnly: opts.replyOnly,
+      includeThinking: opts.includeThinking,
+      includeTools: opts.includeTools,
+    },
+    turns: selectedTurns.map((t) => ({
+      index: t.index,
+      user: opts.replyOnly ? undefined : { text: t.userText, time: t.userTime || undefined },
+      reply: {
+        text: t.finalReply,
+        model: t.finalReplyModel || undefined,
+        time: t.finalReplyTime || undefined,
+      },
+      thinking: (!opts.replyOnly && opts.includeThinking)
+        ? t.activity.filter((a) => a.kind === 'thinking').map((a) => ({ text: a.text, model: a.model || undefined, time: a.created_at || undefined }))
+        : undefined,
+      tools: (!opts.replyOnly && opts.includeTools)
+        ? t.activity.filter((a) => a.kind === 'tool').map((a) => ({
+          name: a.name,
+          summary: a.summary,
+          args: a.args,
+          exitCode: a.exitCode,
+          output: a.output !== null && a.output.length > MAX_TOOL_OUTPUT_CHARS ? a.output.slice(0, MAX_TOOL_OUTPUT_CHARS) : a.output,
+          error: a.error || undefined,
+        }))
+        : undefined,
+    })),
+  }, null, 2);
+}
+
+function buildArchiveIndexHtml({ title, subtitle, exportedAt, items, theme = 'auto' }) {
+  const initialThemeAttr = theme === 'auto' ? '' : ` data-theme="${theme}"`;
+  const totalTurns = items.reduce((acc, x) => acc + (x.turnsExported || 0), 0);
+  const totalBytes = items.reduce((acc, x) => acc + (x.totalBytes || 0), 0);
+  const payload = safeJsonForScript(items);
+
+  return `<!DOCTYPE html>
+<html lang="zh-CN"${initialThemeAttr}>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${escapeHtml(title)}</title>
+<style>
+  :root {
+    --bg: #f8fafc; --surface: #ffffff; --muted: #f1f5f9;
+    --border: #e2e8f0; --text: #0f172a; --sub: #64748b;
+    --accent: #0284c7; --accent-soft: #e0f2fe;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0b1120; --surface: #111827; --muted: #1e293b;
+      --border: #1e293b; --text: #e2e8f0; --sub: #94a3b8;
+      --accent: #38bdf8; --accent-soft: rgba(56, 189, 248, 0.14);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0b1120; --surface: #111827; --muted: #1e293b;
+    --border: #1e293b; --text: #e2e8f0; --sub: #94a3b8;
+    --accent: #38bdf8; --accent-soft: rgba(56, 189, 248, 0.14);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Roboto, sans-serif;
+    line-height: 1.55;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 32px 20px 64px; }
+  .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+  h1 { margin: 0 0 6px; font-size: 28px; }
+  .sub { margin: 0; color: var(--sub); font-size: 14px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 10px; font-size: 13px; color: var(--sub); }
+  .stats strong { color: var(--text); }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    padding: 12px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; margin-bottom: 18px;
+  }
+  .controls input {
+    flex: 1; min-width: 200px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--bg); color: var(--text); padding: 7px 11px; font-size: 14px; outline: none;
+  }
+  .controls input:focus { border-color: var(--accent); }
+  .controls select, .btn {
+    border: 1px solid var(--border); border-radius: 8px; background: var(--muted);
+    color: var(--text); padding: 6px 11px; font-size: 13px; cursor: pointer;
+  }
+  .chip {
+    border: 1px solid var(--border); border-radius: 999px; background: var(--bg);
+    color: var(--sub); padding: 5px 11px; font-size: 12.5px; cursor: pointer;
+  }
+  .chip.active { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 15px 16px; display: flex; flex-direction: column; gap: 8px;
+    transition: border-color .15s, transform .12s;
+  }
+  .card:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .card-title { font-weight: 650; font-size: 15.5px; line-height: 1.35; }
+  .card-snippet {
+    font-size: 13px; color: var(--sub);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .card-meta { font-size: 12px; color: var(--sub); display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: auto; }
+  .links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .link-pill {
+    text-decoration: none; font-size: 12px; font-weight: 600; padding: 3px 9px;
+    border-radius: 7px; border: 1px solid var(--border); background: var(--muted); color: var(--text);
+  }
+  .link-pill.html { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+  .empty { text-align: center; padding: 36px; color: var(--sub); border: 1px dashed var(--border); border-radius: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>${escapeHtml(title)}</h1>
+      ${subtitle ? `<p class="sub">${escapeHtml(subtitle)}</p>` : ''}
+      <div class="stats">
+        <span><strong>${items.length}</strong> 条对话</span>
+        <span><strong>${totalTurns}</strong> 轮内容</span>
+        <span>总大小 <strong>${escapeHtml(formatBytes(totalBytes))}</strong></span>
+        <span>归档时间：${escapeHtml(exportedAt)}</span>
+      </div>
+    </div>
+    <button class="btn" type="button" id="btn-theme">主题</button>
+  </div>
+  <div class="controls">
+    <input type="search" id="q" placeholder="搜索对话标题、摘要或 ID…" />
+    <button class="chip active" type="button" data-fmt="all">全部</button>
+    <button class="chip" type="button" data-fmt="html">HTML</button>
+    <button class="chip" type="button" data-fmt="md">MD</button>
+    <button class="chip" type="button" data-fmt="json">JSON</button>
+    <select id="sort">
+      <option value="time">最新更新</option>
+      <option value="turns">轮次最多</option>
+      <option value="title">标题 A–Z</option>
+    </select>
+  </div>
+  <div id="grid" class="grid"></div>
+</div>
+<script type="application/json" id="archive-data">${payload}</script>
+<script>
+(function () {
+  const root = document.documentElement;
+  document.getElementById('btn-theme')?.addEventListener('click', () => {
+    const isDark = root.getAttribute('data-theme') === 'dark' ||
+      (!root.hasAttribute('data-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+  });
+  const items = JSON.parse(document.getElementById('archive-data').textContent || '[]');
+  const qEl = document.getElementById('q');
+  const sortEl = document.getElementById('sort');
+  const grid = document.getElementById('grid');
+  let fmt = 'all';
+
+  function render() {
+    const q = (qEl.value || '').trim().toLowerCase();
+    let list = items.filter((it) => {
+      if (fmt !== 'all' && !it.files.some((f) => f.format === fmt)) return false;
+      if (!q) return true;
+      return (it.title || '').toLowerCase().includes(q) ||
+        (it.snippet || '').toLowerCase().includes(q) ||
+        (it.conversationId || '').toLowerCase().includes(q);
+    });
+    const mode = sortEl.value;
+    if (mode === 'turns') list.sort((a, b) => (b.turnsExported || 0) - (a.turnsExported || 0));
+    else if (mode === 'title') list.sort((a, b) => String(a.title).localeCompare(String(b.title)));
+    else list.sort((a, b) => (b.sortTime || 0) - (a.sortTime || 0));
+
+    grid.innerHTML = '';
+    if (!list.length) {
+      grid.className = 'empty';
+      grid.textContent = '没有匹配的归档对话。';
+      return;
+    }
+    grid.className = 'grid';
+    for (const it of list) {
+      const card = document.createElement('article');
+      card.className = 'card';
+      const t = document.createElement('div');
+      t.className = 'card-title';
+      t.textContent = it.title;
+      const s = document.createElement('div');
+      s.className = 'card-snippet';
+      s.textContent = it.snippet || '';
+      const m = document.createElement('div');
+      m.className = 'card-meta';
+      m.textContent = [it.scope, it.updatedLabel, it.sizeFormatted].filter(Boolean).join(' · ');
+      const links = document.createElement('div');
+      links.className = 'links';
+      for (const f of it.files) {
+        const a = document.createElement('a');
+        a.className = 'link-pill ' + f.format;
+        a.href = './' + f.filename;
+        a.textContent = f.format.toUpperCase();
+        links.appendChild(a);
+      }
+      card.append(t, s, m, links);
+      grid.appendChild(card);
+    }
+  }
+
+  document.querySelectorAll('[data-fmt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      fmt = btn.getAttribute('data-fmt') || 'all';
+      document.querySelectorAll('[data-fmt]').forEach((b) => b.classList.toggle('active', b === btn));
+      render();
+    });
+  });
+  qEl.addEventListener('input', render);
+  sortEl.addEventListener('change', render);
+  render();
+})();
+</script>
+</body>
+</html>`;
+}
+
 // ---------------------------------------------------------------------------
 // Reusable Export API (used by both CLI and sidecar UI)
 // ---------------------------------------------------------------------------
@@ -2108,12 +2886,19 @@ async function exportConversation(rawOpts = {}) {
     embedImages: true,
     cdn: false,
     theme: 'auto',
+    format: 'html', // html | md | json
     title: '',
+    subtitle: '',
     out: '',
     outDir: '',
     open: false,
     ...rawOpts,
   };
+  const fmt = opts.format === 'markdown' ? 'md' : String(opts.format || 'html').toLowerCase();
+  if (!['html', 'md', 'json'].includes(fmt)) {
+    throw new Error(`Invalid format: ${opts.format} (expected html|md|json)`);
+  }
+  opts.format = fmt;
 
   let convId = opts.conv || '';
   let apiMeta = null;
@@ -2347,44 +3132,95 @@ async function exportConversation(rawOpts = {}) {
       finalReplyModel: t.finalReplyModel,
       finalReplyTime: t.finalReplyTime,
       replyHtml,
+      bookmarkLabel: truncate((t.userText || t.finalReply || `Turn ${t.index}`).replace(/\s+/g, ' ').trim(), 28),
     };
   });
 
-  const html = buildHtml({
+  const exportedAt = formatLocalTime(new Date().toISOString());
+  const modelsArr = Array.from(allModels);
+  const fullMarkdown = buildMarkdownExport({
     title: docTitle,
+    subtitle: opts.subtitle,
     convId,
     scopeLabel,
-    turns: renderedTurns,
-    opts,
-    exportedAt: formatLocalTime(new Date().toISOString()),
-    allModels: Array.from(allModels),
+    exportedAt,
+    allModels: modelsArr,
     totalTokens,
-    totalThinkingCount,
-    totalToolCount,
-    hasMath,
-    hasMermaid,
-    tocItems,
+    selectedTurns,
+    opts,
   });
+  const turnMarkdownMap = {};
+  for (const t of selectedTurns) {
+    turnMarkdownMap[String(t.index)] = t.finalReply || '';
+  }
+
+  let content = '';
+  let ext = '.html';
+  if (opts.format === 'md') {
+    content = fullMarkdown;
+    ext = '.md';
+  } else if (opts.format === 'json') {
+    content = buildJsonExport({
+      title: docTitle,
+      subtitle: opts.subtitle,
+      convId,
+      scopeLabel,
+      exportedAt,
+      allModels: modelsArr,
+      totalTokens,
+      selectedTurns,
+      opts,
+    });
+    ext = '.json';
+  } else {
+    content = buildHtml({
+      title: docTitle,
+      subtitle: opts.subtitle,
+      convId,
+      scopeLabel,
+      turns: renderedTurns,
+      opts,
+      exportedAt,
+      allModels: modelsArr,
+      totalTokens,
+      totalThinkingCount,
+      totalToolCount,
+      hasMath,
+      hasMermaid,
+      tocItems,
+      fullMarkdown,
+      turnMarkdownMap,
+    });
+    ext = '.html';
+  }
 
   let outPath = opts.out;
   if (!outPath) {
     const dir = opts.outDir || DEFAULT_OUT_DIR;
     fs.mkdirSync(dir, { recursive: true });
-    const filename = `${timestampForFile()}-${slugify(docTitle)}${fileSuffix}.html`;
+    const filename = `${timestampForFile()}-${slugify(docTitle)}${fileSuffix}${ext}`;
     outPath = path.join(dir, filename);
   } else {
     fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
     outPath = path.resolve(outPath);
   }
 
-  fs.writeFileSync(outPath, html, 'utf8');
+  fs.writeFileSync(outPath, content, 'utf8');
   const sizeBytes = fs.statSync(outPath).size;
+  const firstSnippet = truncate(
+    (selectedTurns[0].finalReply || selectedTurns[0].userText || '').replace(/[#*`>$\\]/g, '').replace(/\s+/g, ' ').trim(),
+    110
+  );
+  const lastTurnTime = selectedTurns[selectedTurns.length - 1].finalReplyTime || selectedTurns[selectedTurns.length - 1].userTime || '';
 
   const result = {
     ok: true,
+    format: opts.format,
     output: outPath,
+    filename: path.basename(outPath),
     fileUrl: 'file:///' + outPath.replace(/\\/g, '/'),
     title: docTitle,
+    subtitle: opts.subtitle || '',
     conversationId: convId,
     mode,
     scope: scopeLabel,
@@ -2395,6 +3231,9 @@ async function exportConversation(rawOpts = {}) {
     imagesSkipped: imageEmbedder.stats.skipped,
     hasMath,
     hasMermaid,
+    snippet: firstSnippet,
+    updatedLabel: formatLocalTime(lastTurnTime),
+    sortTime: Date.parse(lastTurnTime) || Date.now(),
     sizeBytes,
     sizeFormatted: formatBytes(sizeBytes),
   };
@@ -2406,6 +3245,110 @@ async function exportConversation(rawOpts = {}) {
   return result;
 }
 
+async function exportBatchConversations({
+  convIds = [],
+  formats = ['html'],
+  generateIndex = true,
+  indexTitle = 'Antigravity 对话归档',
+  indexSubtitle = '',
+  outDir = '',
+  open = false,
+  ...commonOpts
+} = {}) {
+  const uniqueIds = Array.from(new Set(convIds.filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id))));
+  if (uniqueIds.length === 0) {
+    throw new Error('No valid conversation IDs provided for batch export.');
+  }
+  const cleanFormats = Array.from(new Set(
+    (Array.isArray(formats) && formats.length ? formats : ['html'])
+      .map((f) => (f === 'markdown' ? 'md' : String(f).toLowerCase()))
+      .filter((f) => ['html', 'md', 'json'].includes(f))
+  ));
+  if (cleanFormats.length === 0) {
+    throw new Error('At least one valid format (html|md|json) is required.');
+  }
+
+  const targetDir = outDir || DEFAULT_OUT_DIR;
+  fs.mkdirSync(targetDir, { recursive: true });
+
+  const items = [];
+  const allOutputs = [];
+  const errors = [];
+
+  for (const id of uniqueIds) {
+    const files = [];
+    let metaItem = null;
+    for (const fmt of cleanFormats) {
+      try {
+        const res = await exportConversation({
+          ...commonOpts,
+          conv: id,
+          format: fmt,
+          outDir: targetDir,
+          open: false,
+        });
+        files.push({
+          format: fmt,
+          filename: res.filename,
+          output: res.output,
+          sizeBytes: res.sizeBytes,
+        });
+        allOutputs.push(res.output);
+        if (!metaItem) metaItem = res;
+      } catch (err) {
+        errors.push({ conversationId: id, format: fmt, error: err.message });
+      }
+    }
+    if (metaItem && files.length > 0) {
+      const totalBytes = files.reduce((a, f) => a + f.sizeBytes, 0);
+      items.push({
+        conversationId: id,
+        title: metaItem.title,
+        scope: metaItem.scope,
+        turnsExported: metaItem.turnsExported,
+        snippet: metaItem.snippet,
+        updatedLabel: metaItem.updatedLabel,
+        sortTime: metaItem.sortTime,
+        totalBytes,
+        sizeFormatted: formatBytes(totalBytes),
+        files,
+      });
+    }
+  }
+
+  let indexPath = '';
+  if (generateIndex && items.length > 0) {
+    const indexHtml = buildArchiveIndexHtml({
+      title: indexTitle,
+      subtitle: indexSubtitle || `共归档 ${items.length} 条对话 · 格式：${cleanFormats.map((f) => f.toUpperCase()).join(' / ')}`,
+      exportedAt: formatLocalTime(new Date().toISOString()),
+      items,
+      theme: commonOpts.theme || 'auto',
+    });
+    indexPath = path.join(targetDir, 'index.html');
+    fs.writeFileSync(indexPath, indexHtml, 'utf8');
+    allOutputs.push(indexPath);
+  }
+
+  if (open && indexPath) {
+    openInBrowser(indexPath);
+  } else if (open && allOutputs[0]) {
+    openInBrowser(allOutputs[0]);
+  }
+
+  return {
+    ok: items.length > 0,
+    outDir: targetDir,
+    indexPath,
+    indexUrl: indexPath ? 'file:///' + indexPath.replace(/\\/g, '/') : '',
+    exportedCount: items.length,
+    fileCount: allOutputs.length,
+    formats: cleanFormats,
+    outputs: allOutputs,
+    errors,
+  };
+}
+
 export {
   BRAIN_DIR,
   DEFAULT_OUT_DIR,
@@ -2413,6 +3356,7 @@ export {
   listLocalConversations,
   parseTranscript,
   exportConversation,
+  exportBatchConversations,
   openInBrowser,
   openFolder,
   truncate,
@@ -2440,6 +3384,29 @@ async function main() {
     for (const c of convs) {
       console.log(`${c.id}  |  ${formatLocalTime(c.updateTime)}  |  ${formatBytes(c.sizeBytes).padStart(8)}  |  ${c.title}`);
     }
+    return;
+  }
+
+  if (opts.batch) {
+    const ids = opts.batch.split(',').map((s) => s.trim()).filter(Boolean);
+    const res = await exportBatchConversations({
+      convIds: ids,
+      formats: [opts.format],
+      generateIndex: opts.batchIndex,
+      indexTitle: opts.title || 'Antigravity 对话归档',
+      indexSubtitle: opts.subtitle || '',
+      outDir: opts.outDir || DEFAULT_OUT_DIR,
+      replyOnly: opts.replyOnly,
+      includeThinking: opts.includeThinking,
+      includeTools: opts.includeTools,
+      expandThinking: opts.expandThinking,
+      expandTools: opts.expandTools,
+      embedImages: opts.embedImages,
+      cdn: opts.cdn,
+      theme: opts.theme,
+      open: opts.open,
+    });
+    console.log(JSON.stringify(res, null, 2));
     return;
   }
 

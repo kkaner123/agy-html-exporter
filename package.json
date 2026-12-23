@@ -1,7 +1,7 @@
 {
   "name": "agy-html-exporter",
-  "version": "1.2.0",
-  "description": "Zero-dependency Antigravity plugin with a native side-pane UI, slash command, and CLI to export conversations, selected turns, or single replies to standalone offline HTML.",
+  "version": "1.3.0",
+  "description": "Zero-dependency Antigravity plugin with a native side-pane UI, slash command, and CLI for HTML/Markdown/JSON export, batch archiving with index.html, and interactive offline reading.",
   "type": "module",
   "license": "MIT",
   "engines": {

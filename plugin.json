@@ -1,8 +1,8 @@
 {
   "name": "agy-html-exporter",
   "displayName": "HTML Conversation Exporter",
-  "version": "1.2.0",
-  "description": "Side-pane UI and slash command to export Antigravity conversations, selected turns, or any single reply into a clean, self-contained offline HTML file.",
+  "version": "1.3.0",
+  "description": "Zero-dependency Antigravity side-pane UI, slash command, and CLI to export conversations into interactive HTML, Markdown, or JSON — with batch archiving and searchable index.html.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "把上一次回复导出成 HTML",

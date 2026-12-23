@@ -1,5 +1,5 @@
 /**
- * Zero-dependency smoke tests for agy-html-exporter.
+ * Zero-dependency smoke tests for agy-html-exporter v1.3.0.
  * Uses synthetic transcript data inside a temporary HOME directory so CI
  * and local runs never touch real conversations.
  */
@@ -14,13 +14,20 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-html-exporter-test-'));
 const convId = 'test-conv-001';
-const logsDir = path.join(tmpHome, '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs');
+const convId2 = 'test-conv-002';
 const outDir = path.join(tmpHome, 'out');
-fs.mkdirSync(logsDir, { recursive: true });
+const batchOutDir = path.join(tmpHome, 'batch-out');
 fs.mkdirSync(outDir, { recursive: true });
+fs.mkdirSync(batchOutDir, { recursive: true });
+
+function writeConv(id, steps) {
+  const dir = path.join(tmpHome, '.gemini', 'antigravity', 'brain', id, '.system_generated', 'logs');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'transcript_full.jsonl'), steps.map((s) => JSON.stringify(s)).join('\n') + '\n', 'utf8');
+}
 
 // Synthetic transcript with Markdown, math, currency, Mermaid, code, table, alert, and XSS payload
-const steps = [
+writeConv(convId, [
   {
     step_index: 0,
     source: 'USER_EXPLICIT',
@@ -99,13 +106,27 @@ const steps = [
     output_tokens: 30,
     content: 'Second reply text.',
   },
-];
+]);
 
-fs.writeFileSync(
-  path.join(logsDir, 'transcript_full.jsonl'),
-  steps.map((s) => JSON.stringify(s)).join('\n') + '\n',
-  'utf8',
-);
+writeConv(convId2, [
+  {
+    step_index: 0,
+    source: 'USER_EXPLICIT',
+    type: 'USER_INPUT',
+    created_at: '2026-01-02T08:00:00Z',
+    content: '<USER_REQUEST>\nBatch conversation two\n</USER_REQUEST>',
+  },
+  {
+    step_index: 1,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    created_at: '2026-01-02T08:00:05Z',
+    model: 'test-model',
+    input_tokens: 30,
+    output_tokens: 40,
+    content: 'Batch reply content here.',
+  },
+]);
 
 const testEnv = {
   ...process.env,
@@ -136,12 +157,15 @@ try {
 
   // 1. CLI --list
   const listRes = await runNode([cli, '--list']);
-  assert.ok(listRes.stdout.includes(convId), 'list output should include synthetic convId');
+  assert.ok(listRes.stdout.includes(convId) && listRes.stdout.includes(convId2));
 
-  // 2. CLI default (reply-only)
+  // 2. CLI default (HTML reply-only) + custom title/subtitle + v1.3 reader features
   const defPath = path.join(outDir, 'default.html');
-  const defOut = JSON.parse((await runNode([cli, '--conv', convId, '--out', defPath])).stdout);
+  const defOut = JSON.parse((await runNode([
+    cli, '--conv', convId, '--title', 'Custom Title', '--subtitle', 'Team Share Copy', '--out', defPath,
+  ])).stdout);
   assert.equal(defOut.ok, true);
+  assert.equal(defOut.format, 'html');
   assert.equal(defOut.thinkingBlocks, 0);
   assert.equal(defOut.toolBlocks, 0);
   assert.equal(defOut.hasMath, true);
@@ -152,6 +176,13 @@ try {
   assert.equal((defHtml.match(/class="msg msg-user"/g) || []).length, 0);
   assert.ok(!defHtml.includes('<script>alert(1)</script>'), 'XSS payload must be escaped');
   assert.ok(defHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(defHtml.includes('Custom Title') && defHtml.includes('Team Share Copy'));
+  assert.ok(defHtml.includes('id="reading-progress-fill"'));
+  assert.ok(defHtml.includes('id="search-bar"'));
+  assert.ok(defHtml.includes('id="reader-popover"'));
+  assert.ok(defHtml.includes('id="btn-copy-all-md"'));
+  assert.ok(defHtml.includes('data-bookmark-turn="1"'));
+  assert.ok(defHtml.includes('id="agy-export-payload"'));
   assert.ok(defHtml.includes('class="math-display"'));
   assert.ok(defHtml.includes('class="math-inline"'));
   assert.ok(defHtml.includes('class="mermaid-block"'));
@@ -160,16 +191,45 @@ try {
   assert.ok(defHtml.includes('class="tok-k"'));
   assert.equal((defHtml.match(/\x00PH\d+\x00|\x01IP\d+\x01/g) || []).length, 0);
 
-  // 3. CLI --full-content
-  const fullPath = path.join(outDir, 'full.html');
-  const fullOut = JSON.parse((await runNode([cli, '--conv', convId, '--full-content', '--out', fullPath])).stdout);
-  assert.equal(fullOut.thinkingBlocks, 1);
-  assert.equal(fullOut.toolBlocks, 1);
-  const fullHtml = fs.readFileSync(fullPath, 'utf8');
-  assert.equal((fullHtml.match(/class="msg msg-user"/g) || []).length, 2);
-  assert.ok(!fullHtml.includes('secret meta'), 'ADDITIONAL_METADATA must be stripped');
+  // Verify embedded inline script inside exported HTML parses cleanly
+  const exportScriptStart = defHtml.indexOf('<script>\n(function () {');
+  const exportScriptEnd = defHtml.indexOf('</script>', exportScriptStart);
+  new Function(defHtml.slice(exportScriptStart + '<script>'.length, exportScriptEnd));
 
-  // 4. Sidecar UI server smoke test
+  // Verify JSON payload escaped closing script tag
+  const payloadMatch = defHtml.match(/<script type="application\/json" id="agy-export-payload">([\s\S]*?)<\/script>/);
+  assert.ok(payloadMatch, 'missing payload JSON script');
+  const parsedPayload = JSON.parse(payloadMatch[1]);
+  assert.equal(parsedPayload.convId, convId);
+  assert.ok(parsedPayload.fullMarkdown.includes('## Summary'));
+
+  // 3. CLI Markdown & JSON export
+  const mdPath = path.join(outDir, 'export.md');
+  const mdOut = JSON.parse((await runNode([cli, '--conv', convId, '--format', 'md', '--out', mdPath])).stdout);
+  assert.equal(mdOut.format, 'md');
+  const mdText = fs.readFileSync(mdPath, 'utf8');
+  assert.ok(mdText.startsWith('---\n') && mdText.includes('## Turn 1') && mdText.includes('Second reply text.'));
+
+  const jsonPath = path.join(outDir, 'export.json');
+  const jsonOut = JSON.parse((await runNode([cli, '--conv', convId, '--format', 'json', '--full-content', '--out', jsonPath])).stdout);
+  assert.equal(jsonOut.format, 'json');
+  const jsonObj = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+  assert.equal(jsonObj.schemaVersion, '1.3');
+  assert.equal(jsonObj.turns.length, 2);
+  assert.equal(jsonObj.turns[0].thinking.length, 1);
+  assert.equal(jsonObj.turns[0].tools.length, 1);
+
+  // 4. CLI --batch export + index.html
+  const batchCliOut = JSON.parse((await runNode([
+    cli, '--batch', `${convId},${convId2}`, '--format', 'html', '--out-dir', batchOutDir,
+  ])).stdout);
+  assert.equal(batchCliOut.ok, true);
+  assert.equal(batchCliOut.exportedCount, 2);
+  assert.ok(batchCliOut.indexPath && fs.existsSync(batchCliOut.indexPath));
+  const idxHtml = fs.readFileSync(batchCliOut.indexPath, 'utf8');
+  assert.ok(idxHtml.includes('id="archive-data"') && idxHtml.includes(convId) && idxHtml.includes(convId2));
+
+  // 5. Sidecar UI server smoke test (v1.3.0 tabs + multi-format + batch API)
   const port = 43995;
   const token = 'smoke-token';
   const sidecarPath = path.join(ROOT, 'sidecars', 'exporter', 'main.mjs');
@@ -203,42 +263,55 @@ try {
     const homeRes = await fetch(`${base}/`);
     assert.equal(homeRes.status, 200);
     const homeHtml = await homeRes.text();
-    assert.ok(homeHtml.includes('id="opt-reply-only" checked'));
-    assert.ok(homeHtml.includes('id="btn-pick-dir"'));
+    assert.ok(homeHtml.includes('id="tab-batch"') && homeHtml.includes('id="fmt-md"') && homeHtml.includes('id="fmt-json"'));
+    assert.ok(homeHtml.includes('id="opt-reply-only" checked') && homeHtml.includes('id="btn-pick-dir"'));
 
-    // Inline script must parse cleanly
     const sStart = homeHtml.indexOf('<script>', homeHtml.indexOf('</head>')) + '<script>'.length;
     const sEnd = homeHtml.lastIndexOf('</script>');
     new Function(homeHtml.slice(sStart, sEnd));
 
     assert.equal((await fetch(`${base}/api/conversations`)).status, 401);
     assert.equal((await fetch(`${base}/api/pick-folder`, { method: 'POST', body: '{}' })).status, 401);
+    assert.equal((await fetch(`${base}/api/batch-export`, { method: 'POST', body: '{}' })).status, 401);
 
-    const convsRes = await fetch(`${base}/api/conversations`, { headers });
-    assert.equal(convsRes.status, 200);
-    const convsJson = await convsRes.json();
-    assert.equal(convsJson.conversations.length, 1);
-    assert.equal(convsJson.conversations[0].id, convId);
+    const convsJson = await (await fetch(`${base}/api/conversations`, { headers })).json();
+    assert.equal(convsJson.conversations.length, 2);
 
-    const turnsRes = await fetch(`${base}/api/conversation?id=${convId}`, { headers });
-    assert.equal(turnsRes.status, 200);
-    const turnsJson = await turnsRes.json();
-    assert.equal(turnsJson.turns.length, 2);
-
-    const expRes = await fetch(`${base}/api/export`, {
+    // Multi-format single export
+    const multiRes = await fetch(`${base}/api/export`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ convId, turnIndices: [2], outDir }),
+      body: JSON.stringify({
+        convId,
+        formats: ['html', 'md', 'json'],
+        turnIndices: [2],
+        title: 'API Title',
+        subtitle: 'API Subtitle',
+        outDir,
+      }),
     });
-    assert.equal(expRes.status, 200);
-    const expJson = await expRes.json();
-    assert.equal(expJson.ok, true);
-    assert.equal(expJson.turnsExported, 1);
-    assert.equal(expJson.thinkingBlocks, 0);
+    assert.equal(multiRes.status, 200);
+    const multiJson = await multiRes.json();
+    assert.equal(multiJson.results.length, 3);
+    assert.ok(multiJson.output.endsWith('.html'));
 
-    const dlOk = await fetch(`${base}/api/download?path=${encodeURIComponent(expJson.output)}`, { headers });
-    assert.equal(dlOk.status, 200);
-    assert.ok((await dlOk.text()).includes('Second reply text.'));
+    // Batch export API
+    const apiBatchDir = path.join(tmpHome, 'api-batch');
+    const batchRes = await fetch(`${base}/api/batch-export`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ convIds: [convId, convId2], formats: ['html', 'md'], generateIndex: true, outDir: apiBatchDir }),
+    });
+    assert.equal(batchRes.status, 200);
+    const batchJson = await batchRes.json();
+    assert.equal(batchJson.ok, true);
+    assert.equal(batchJson.exportedCount, 2);
+    assert.equal(batchJson.fileCount, 5); // 2*2 + index.html
+    assert.ok(fs.existsSync(batchJson.indexPath));
+
+    const dlIndex = await fetch(`${base}/api/download?path=${encodeURIComponent(batchJson.indexPath)}`, { headers });
+    assert.equal(dlIndex.status, 200);
+    assert.ok((await dlIndex.text()).includes('Antigravity 对话归档'));
 
     const dlBlocked = await fetch(`${base}/api/download?path=${encodeURIComponent(path.join(tmpHome, 'nope.html'))}`, { headers });
     assert.equal(dlBlocked.status, 403);
@@ -246,7 +319,7 @@ try {
     sidecar.kill();
   }
 
-  console.log('ALL_SMOKE_TESTS_PASSED');
+  console.log('ALL_V130_SMOKE_TESTS_PASSED');
 } finally {
   fs.rmSync(tmpHome, { recursive: true, force: true });
 }

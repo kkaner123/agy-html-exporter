@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * agy-html-exporter sidecar backend + AUX_PANE web UI.
- * Lets users export conversations, selected turns, or single replies directly
- * from Antigravity's side pane — zero chat turns, zero token cost.
+ * agy-html-exporter v1.3.0 sidecar backend + AUX_PANE web UI.
+ * Supports single-conversation export (HTML/MD/JSON), custom title & subtitle,
+ * arbitrary turn selection, native OS folder picker, and multi-conversation batch
+ * export with a searchable offline index.html archive hub.
  */
 
 import { timingSafeEqual } from 'node:crypto';
@@ -17,10 +18,12 @@ import {
   listLocalConversations,
   parseTranscript,
   exportConversation,
+  exportBatchConversations,
   openInBrowser,
   openFolder,
   truncate,
   formatLocalTime,
+  formatBytes,
 } from '../../scripts/export-html.mjs';
 
 const SIDE_PORT = Number(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || 0);
@@ -29,6 +32,12 @@ const isStandalone = process.argv.includes('--standalone') || !SIDE_PORT;
 const LISTEN_PORT = SIDE_PORT || Number(process.env.PORT || 43123);
 
 const exportedFiles = new Set();
+
+const MIME_MAP = {
+  '.html': 'text/html; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+};
 
 function findPreloadJs() {
   const candidates = [
@@ -48,7 +57,7 @@ function findPreloadJs() {
 
 function isAuthorized(req, url) {
   if (url.pathname === '/preload.js') return true;
-  if (!UI_TOKEN) return true; // Standalone local mode without host token
+  if (!UI_TOKEN) return true;
   const rawHeader = req.headers['x-sidecar-token'];
   const provided = String((Array.isArray(rawHeader) ? rawHeader[0] : rawHeader) || url.searchParams.get('token') || '');
   const a = Buffer.from(provided, 'utf8');
@@ -57,7 +66,7 @@ function isAuthorized(req, url) {
   return timingSafeEqual(a, b);
 }
 
-function readJsonBody(req, maxBytes = 64 * 1024) {
+function readJsonBody(req, maxBytes = 128 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -134,7 +143,7 @@ function pickFolderNative(initialDir = '') {
           '$owner.StartPosition = "Manual"; $owner.Location = New-Object System.Drawing.Point(-32000, -32000)',
           '$owner.ShowInTaskbar = $false',
           '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog',
-          '$dlg.Description = "选择 HTML 导出保存目录"',
+          '$dlg.Description = "选择导出保存目录"',
           '$dlg.ShowNewFolderButton = $true',
           'if ($env:AGY_INITIAL_DIR -and (Test-Path -LiteralPath $env:AGY_INITIAL_DIR)) { $dlg.SelectedPath = $env:AGY_INITIAL_DIR }',
           'try {',
@@ -147,10 +156,10 @@ function pickFolderNative(initialDir = '') {
       ];
     } else if (process.platform === 'darwin') {
       cmd = 'osascript';
-      args = ['-e', 'try\nPOSIX path of (choose folder with prompt "选择 HTML 导出保存目录")\non error\n""\nend try'];
+      args = ['-e', 'try\nPOSIX path of (choose folder with prompt "选择导出保存目录")\non error\n""\nend try'];
     } else {
       cmd = 'zenity';
-      args = ['--file-selection', '--directory', '--title=选择 HTML 导出保存目录'];
+      args = ['--file-selection', '--directory', '--title=选择导出保存目录'];
     }
 
     const child = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -173,7 +182,6 @@ function pickFolderNative(initialDir = '') {
       if (code === 0) {
         resolve(selected);
       } else if (process.platform !== 'win32' && code === 1) {
-        // User canceled zenity/osascript
         resolve('');
       } else {
         const errText = Buffer.concat(stderrChunks).toString('utf8').trim();
@@ -229,7 +237,7 @@ function renderPanelHtml() {
     flex-direction: column;
   }
   .header {
-    padding: 10px 12px;
+    padding: 9px 12px;
     border-bottom: 1px solid var(--line);
     display: flex;
     align-items: center;
@@ -246,42 +254,56 @@ function renderPanelHtml() {
     font-size: 13.5px;
     min-width: 0;
   }
-  .brand-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 999px;
-    background: var(--accent);
-    flex-shrink: 0;
-  }
+  .brand-dot { width: 9px; height: 9px; border-radius: 999px; background: var(--accent); flex-shrink: 0; }
+  .ver-tag { font-size: 10.5px; font-weight: 500; color: var(--muted-fg); }
   .icon-btn {
-    appearance: none;
-    border: 1px solid var(--line);
-    background: transparent;
-    color: var(--muted-fg);
-    border-radius: 7px;
-    padding: 4px 8px;
-    font-size: 12px;
-    cursor: pointer;
-    flex-shrink: 0;
+    appearance: none; border: 1px solid var(--line); background: transparent;
+    color: var(--muted-fg); border-radius: 7px; padding: 3px 8px; font-size: 12px; cursor: pointer; flex-shrink: 0;
   }
   .icon-btn:hover { background: var(--muted-bg); color: var(--fg); }
+
+  .tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 8px 12px 0;
+    background: var(--bg);
+    flex-shrink: 0;
+  }
+  .tab-btn {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--card-bg);
+    color: var(--muted-fg);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .tab-btn.active {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+    color: var(--accent);
+  }
 
   .main {
     flex: 1;
     overflow-y: auto;
-    padding: 10px 12px 12px;
+    padding: 9px 12px 12px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 9px;
   }
   .section {
     border: 1px solid var(--line);
     border-radius: 10px;
     background: var(--card-bg);
-    padding: 10px;
+    padding: 9px 10px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
   }
   .sec-head {
     display: flex;
@@ -293,43 +315,19 @@ function renderPanelHtml() {
     color: var(--muted-fg);
   }
   .badge {
-    font-size: 10.5px;
-    font-weight: 600;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: var(--accent-soft);
-    color: var(--accent);
+    font-size: 10.5px; font-weight: 600; padding: 1px 6px;
+    border-radius: 999px; background: var(--accent-soft); color: var(--accent);
   }
   input[type="text"], select {
-    width: 100%;
-    border: 1px solid var(--line);
-    border-radius: 7px;
-    background: var(--bg);
-    color: var(--fg);
-    padding: 6px 8px;
-    font-size: 12.5px;
-    outline: none;
+    width: 100%; border: 1px solid var(--line); border-radius: 7px;
+    background: var(--bg); color: var(--fg); padding: 6px 8px; font-size: 12.5px; outline: none;
   }
-  input[type="text"]:focus, select:focus {
-    border-color: var(--accent);
-  }
+  input[type="text"]:focus, select:focus { border-color: var(--accent); }
 
-  .quick-row {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    flex-wrap: wrap;
-  }
+  .quick-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
   .mini-btn {
-    appearance: none;
-    border: 1px solid var(--line);
-    background: var(--muted-bg);
-    color: var(--fg);
-    border-radius: 6px;
-    padding: 2px 7px;
-    font-size: 11px;
-    cursor: pointer;
-    white-space: nowrap;
+    appearance: none; border: 1px solid var(--line); background: var(--muted-bg);
+    color: var(--fg); border-radius: 6px; padding: 2px 7px; font-size: 11px; cursor: pointer; white-space: nowrap;
   }
   .mini-btn:hover { border-color: var(--accent); color: var(--accent); }
   .mini-btn.accent {
@@ -338,146 +336,77 @@ function renderPanelHtml() {
     color: var(--accent);
   }
 
-  .turns-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-height: 290px;
-    overflow-y: auto;
-    padding-right: 2px;
+  .scroll-list {
+    display: flex; flex-direction: column; gap: 6px;
+    max-height: 245px; overflow-y: auto; padding-right: 2px;
   }
-  .turn-item {
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 7px 8px;
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    background: var(--bg);
-    transition: border-color .12s;
+  .list-item {
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px;
+    display: flex; align-items: flex-start; gap: 8px; background: var(--bg);
   }
-  .turn-item.checked {
+  .list-item.checked {
     border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
     background: color-mix(in srgb, var(--accent-soft) 35%, var(--bg));
   }
-  .turn-item input[type="checkbox"] {
-    margin-top: 2px;
-    cursor: pointer;
-    accent-color: var(--accent);
-    flex-shrink: 0;
+  .list-item input[type="checkbox"] {
+    margin-top: 2px; cursor: pointer; accent-color: var(--accent); flex-shrink: 0;
   }
-  .turn-body {
-    flex: 1;
-    min-width: 0;
-    cursor: pointer;
+  .item-body { flex: 1; min-width: 0; cursor: pointer; }
+  .item-top {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 6px; font-size: 11px; color: var(--muted-fg); margin-bottom: 2px;
   }
-  .turn-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    font-size: 11px;
-    color: var(--muted-fg);
-    margin-bottom: 2px;
+  .item-title-strong { font-weight: 650; color: var(--fg); }
+  .item-preview {
+    font-size: 12px; line-height: 1.35;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; word-break: break-word;
   }
-  .turn-num { font-weight: 650; color: var(--fg); }
-  .turn-prompt {
-    font-size: 12px;
-    line-height: 1.35;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    word-break: break-word;
+  .item-meta {
+    margin-top: 3px; font-size: 11px; color: var(--muted-fg);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
   }
-  .turn-meta {
-    margin-top: 3px;
-    font-size: 11px;
-    color: var(--muted-fg);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  .turn-stats {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  .item-stats { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
   .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 12px;
-    padding: 4px 9px;
-    border-radius: 999px;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    color: var(--muted-fg);
-    cursor: pointer;
-    user-select: none;
+    display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px;
+    padding: 4px 8px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--muted-fg); cursor: pointer; user-select: none;
   }
   .chip input { display: none; }
   .chip.on {
     border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-weight: 500;
+    background: var(--accent-soft); color: var(--accent); font-weight: 600;
   }
-  .chip.disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-  .dir-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .dir-row input[type="text"] {
-    flex: 1;
-    min-width: 0;
-  }
+  .chip.disabled { opacity: 0.45; cursor: not-allowed; }
+  .chip.fmt { border-radius: 7px; padding: 3px 10px; font-weight: 600; }
+
+  .field-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+  .field-row label { color: var(--muted-fg); flex-shrink: 0; }
+  .field-row select { width: auto; min-width: 110px; padding: 4px 6px; }
+  .dir-row { display: flex; align-items: center; gap: 6px; }
+  .dir-row input[type="text"] { flex: 1; min-width: 0; }
   .dir-pick-btn {
-    appearance: none;
-    border: 1px solid var(--line);
-    background: var(--muted-bg);
-    color: var(--fg);
-    border-radius: 7px;
-    padding: 6px 10px;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    white-space: nowrap;
-    flex-shrink: 0;
+    appearance: none; border: 1px solid var(--line); background: var(--muted-bg);
+    color: var(--fg); border-radius: 7px; padding: 6px 10px; font-size: 12px;
+    font-weight: 500; cursor: pointer; white-space: nowrap; flex-shrink: 0;
   }
   .dir-pick-btn:hover { border-color: var(--accent); color: var(--accent); }
   .dir-pick-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
-  .field-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 12px;
+  details.compact-meta > summary {
+    cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--muted-fg);
+    list-style: none; user-select: none;
   }
-  .field-row label { color: var(--muted-fg); flex-shrink: 0; }
-  .field-row select { width: auto; min-width: 110px; padding: 4px 6px; }
+  details.compact-meta > summary::before { content: "▸ "; }
+  details.compact-meta[open] > summary::before { content: "▾ "; }
+  .meta-fields { display: flex; flex-direction: column; gap: 6px; margin-top: 7px; }
 
   .status-box {
-    border-radius: 9px;
-    padding: 9px 10px;
-    font-size: 12px;
-    border: 1px solid var(--line);
-    background: var(--muted-bg);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    border-radius: 9px; padding: 9px 10px; font-size: 12px;
+    border: 1px solid var(--line); background: var(--muted-bg);
+    display: flex; flex-direction: column; gap: 6px;
   }
   .status-box.ok {
     border-color: color-mix(in srgb, var(--ok) 45%, transparent);
@@ -490,48 +419,23 @@ function renderPanelHtml() {
   }
   .status-path {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 11px;
-    color: var(--muted-fg);
-    word-break: break-all;
+    font-size: 11px; color: var(--muted-fg); word-break: break-all;
   }
 
   .footer-bar {
-    padding: 10px 12px;
-    border-top: 1px solid var(--line);
-    background: var(--card-bg);
-    display: flex;
-    gap: 8px;
-    flex-shrink: 0;
+    padding: 9px 12px; border-top: 1px solid var(--line);
+    background: var(--card-bg); display: flex; gap: 8px; flex-shrink: 0;
   }
   .btn-primary, .btn-secondary {
-    appearance: none;
-    border-radius: 8px;
-    padding: 8px 12px;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    border: 1px solid transparent;
-    transition: opacity .15s, background .15s;
+    appearance: none; border-radius: 8px; padding: 8px 10px;
+    font-size: 12.5px; font-weight: 600; cursor: pointer;
+    border: 1px solid transparent; transition: opacity .15s;
   }
-  .btn-primary {
-    flex: 1.5;
-    background: var(--accent);
-    color: var(--accent-fg);
-  }
-  .btn-secondary {
-    flex: 1;
-    background: var(--muted-bg);
-    color: var(--fg);
-    border-color: var(--line);
-  }
+  .btn-primary { flex: 1.5; background: var(--accent); color: var(--accent-fg); }
+  .btn-secondary { flex: 1; background: var(--muted-bg); color: var(--fg); border-color: var(--line); }
   .btn-primary:hover, .btn-secondary:hover { opacity: 0.9; }
   .btn-primary:disabled, .btn-secondary:disabled { opacity: 0.5; cursor: not-allowed; }
-  .empty {
-    text-align: center;
-    padding: 14px 8px;
-    color: var(--muted-fg);
-    font-size: 12px;
-  }
+  .empty { text-align: center; padding: 14px 8px; color: var(--muted-fg); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -539,42 +443,85 @@ function renderPanelHtml() {
     <div class="brand">
       <span class="brand-dot"></span>
       <span>HTML Export</span>
+      <span class="ver-tag">v1.3</span>
       <span class="badge" id="current-pill" hidden>当前对话</span>
     </div>
     <button class="icon-btn" id="btn-refresh" type="button" title="刷新列表">刷新</button>
   </header>
 
+  <div class="tabs">
+    <button class="tab-btn active" id="tab-single" type="button">单对话导出</button>
+    <button class="tab-btn" id="tab-batch" type="button">批量归档</button>
+  </div>
+
   <main class="main">
-    <section class="section">
-      <div class="sec-head">
-        <span>选择对话</span>
-        <span id="conv-count"></span>
-      </div>
-      <input type="text" id="conv-search" placeholder="搜索对话标题或 ID…" />
-      <select id="conv-select"></select>
-    </section>
-
-    <section class="section">
-      <div class="sec-head">
-        <span>选择轮次 <span id="turn-summary" style="font-weight:400;"></span></span>
-        <div class="quick-row">
-          <button class="mini-btn" id="btn-all" type="button">全选</button>
-          <button class="mini-btn" id="btn-none" type="button">清空</button>
-          <button class="mini-btn accent" id="btn-last-reply" type="button">导最新回复</button>
+    <!-- Single conversation mode -->
+    <div id="pane-single" style="display:flex;flex-direction:column;gap:9px;">
+      <section class="section">
+        <div class="sec-head">
+          <span>选择对话</span>
+          <span id="conv-count"></span>
         </div>
-      </div>
-      <div class="turns-list" id="turns-list">
-        <div class="empty">正在加载对话…</div>
-      </div>
-    </section>
+        <input type="text" id="conv-search" placeholder="搜索对话标题或 ID…" />
+        <select id="conv-select"></select>
+      </section>
 
+      <section class="section">
+        <div class="sec-head">
+          <span>选择轮次 <span id="turn-summary" style="font-weight:400;"></span></span>
+          <div class="quick-row">
+            <button class="mini-btn" id="btn-all" type="button">全选</button>
+            <button class="mini-btn" id="btn-none" type="button">清空</button>
+            <button class="mini-btn accent" id="btn-last-reply" type="button">导最新回复</button>
+          </div>
+        </div>
+        <div class="scroll-list" id="turns-list">
+          <div class="empty">正在加载对话…</div>
+        </div>
+      </section>
+
+      <section class="section">
+        <details class="compact-meta">
+          <summary>自定义标题与副标题（可选）</summary>
+          <div class="meta-fields">
+            <input type="text" id="opt-title" placeholder="留空则自动使用对话标题" />
+            <input type="text" id="opt-subtitle" placeholder="副标题，如：复盘总结 / 团队分享版" />
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <!-- Batch archive mode -->
+    <div id="pane-batch" hidden style="display:flex;flex-direction:column;gap:9px;">
+      <section class="section">
+        <div class="sec-head">
+          <span>勾选多个对话 <span id="batch-summary" style="font-weight:400;"></span></span>
+          <div class="quick-row">
+            <button class="mini-btn" id="btn-batch-all" type="button">全选</button>
+            <button class="mini-btn" id="btn-batch-none" type="button">清空</button>
+          </div>
+        </div>
+        <input type="text" id="batch-search" placeholder="按标题筛选对话…" />
+        <div class="scroll-list" id="batch-list" style="max-height:280px;"></div>
+        <label class="chip on" id="chip-index" style="align-self:flex-start;">
+          <input type="checkbox" id="opt-batch-index" checked />自动生成可搜索归档页 index.html
+        </label>
+      </section>
+    </div>
+
+    <!-- Shared export options -->
     <section class="section">
-      <div class="sec-head"><span>导出选项</span></div>
+      <div class="sec-head"><span>导出格式与选项</span></div>
+      <div class="chips" id="fmt-chips">
+        <label class="chip fmt on"><input type="checkbox" id="fmt-html" checked />HTML</label>
+        <label class="chip fmt"><input type="checkbox" id="fmt-md" />Markdown</label>
+        <label class="chip fmt"><input type="checkbox" id="fmt-json" />JSON</label>
+      </div>
       <div class="chips">
         <label class="chip on" id="chip-reply-only"><input type="checkbox" id="opt-reply-only" checked />仅回复内容</label>
         <label class="chip" id="chip-thinking"><input type="checkbox" id="opt-thinking" />思考（折叠）</label>
         <label class="chip" id="chip-tools"><input type="checkbox" id="opt-tools" />工具调用（折叠）</label>
-        <label class="chip on" id="chip-images"><input type="checkbox" id="opt-images" checked />内嵌本地图片</label>
+        <label class="chip on" id="chip-images"><input type="checkbox" id="opt-images" checked />内嵌图片</label>
         <label class="chip" id="chip-cdn"><input type="checkbox" id="opt-cdn" />自动公式/流程图</label>
       </div>
       <div class="field-row">
@@ -607,7 +554,7 @@ function renderPanelHtml() {
   </main>
 
   <footer class="footer-bar">
-    <button class="btn-secondary" id="btn-export" type="button">导出 HTML</button>
+    <button class="btn-secondary" id="btn-export" type="button">导出</button>
     <button class="btn-primary" id="btn-export-open" type="button">导出并打开</button>
   </footer>
 
@@ -622,23 +569,40 @@ function renderPanelHtml() {
   };
 
   const state = {
+    tab: 'single',
     activeConvId: (window.sidecar && window.sidecar.conversationId) || '',
     conversations: [],
     selectedConvId: '',
     turns: [],
     checkedTurns: new Set(),
-    lastExport: null,
+    batchChecked: new Set(),
+    lastExportPath: '',
     defaultOutDir: '',
     busy: false,
   };
 
   const el = {
+    tabSingle: document.getElementById('tab-single'),
+    tabBatch: document.getElementById('tab-batch'),
+    paneSingle: document.getElementById('pane-single'),
+    paneBatch: document.getElementById('pane-batch'),
     currentPill: document.getElementById('current-pill'),
     convCount: document.getElementById('conv-count'),
     convSearch: document.getElementById('conv-search'),
     convSelect: document.getElementById('conv-select'),
     turnsList: document.getElementById('turns-list'),
     turnSummary: document.getElementById('turn-summary'),
+    batchSearch: document.getElementById('batch-search'),
+    batchList: document.getElementById('batch-list'),
+    batchSummary: document.getElementById('batch-summary'),
+    btnBatchAll: document.getElementById('btn-batch-all'),
+    btnBatchNone: document.getElementById('btn-batch-none'),
+    optBatchIndex: document.getElementById('opt-batch-index'),
+    optTitle: document.getElementById('opt-title'),
+    optSubtitle: document.getElementById('opt-subtitle'),
+    fmtHtml: document.getElementById('fmt-html'),
+    fmtMd: document.getElementById('fmt-md'),
+    fmtJson: document.getElementById('fmt-json'),
     btnRefresh: document.getElementById('btn-refresh'),
     btnAll: document.getElementById('btn-all'),
     btnNone: document.getElementById('btn-none'),
@@ -665,7 +629,37 @@ function renderPanelHtml() {
     btnDownload: document.getElementById('btn-download'),
   };
 
-  // Sync chip styles + disable thinking/tools when reply-only is checked
+  function syncFooterLabels() {
+    if (state.tab === 'batch') {
+      const n = state.batchChecked.size;
+      el.btnExport.textContent = '批量导出';
+      el.btnExportOpen.textContent = n > 0 ? '批量导出并打开 (' + n + ')' : '批量导出并打开';
+    } else {
+      el.btnExport.textContent = '导出';
+      el.btnExportOpen.textContent = '导出并打开';
+    }
+  }
+
+  function switchTab(tab) {
+    state.tab = tab;
+    el.tabSingle.classList.toggle('active', tab === 'single');
+    el.tabBatch.classList.toggle('active', tab === 'batch');
+    el.paneSingle.hidden = tab !== 'single';
+    el.paneBatch.hidden = tab !== 'batch';
+    el.currentPill.hidden = !(tab === 'single' && state.activeConvId && el.convSelect.value === state.activeConvId);
+    syncFooterLabels();
+  }
+  el.tabSingle.addEventListener('click', () => switchTab('single'));
+  el.tabBatch.addEventListener('click', () => switchTab('batch'));
+
+  function getSelectedFormats() {
+    const fmts = [];
+    if (el.fmtHtml.checked) fmts.push('html');
+    if (el.fmtMd.checked) fmts.push('md');
+    if (el.fmtJson.checked) fmts.push('json');
+    return fmts;
+  }
+
   function syncReplyOnlyDeps() {
     const replyOnly = el.optReplyOnly.checked;
     el.optThinking.disabled = replyOnly;
@@ -696,14 +690,17 @@ function renderPanelHtml() {
     savedOutDir = v;
   });
 
-  function showStatus(kind, msg, exportInfo) {
+  function showStatus(kind, msg, filePath, allowDownload) {
     el.statusBox.hidden = false;
     el.statusBox.className = 'status-box ' + (kind || '');
     el.statusMsg.textContent = msg;
-    if (exportInfo && exportInfo.output) {
+    if (filePath) {
+      state.lastExportPath = filePath;
       el.statusPath.hidden = false;
-      el.statusPath.textContent = exportInfo.output;
+      el.statusPath.textContent = filePath;
       el.statusActions.hidden = false;
+      el.btnDownload.hidden = !allowDownload;
+      el.btnOpenFile.textContent = filePath.endsWith('index.html') ? '打开索引页' : '打开文件';
     } else {
       el.statusPath.hidden = true;
       el.statusActions.hidden = true;
@@ -743,15 +740,67 @@ function renderPanelHtml() {
     } else if (list[0]) {
       el.convSelect.value = list[0].id;
     }
-    el.currentPill.hidden = !(state.activeConvId && el.convSelect.value === state.activeConvId);
+    el.currentPill.hidden = !(state.tab === 'single' && state.activeConvId && el.convSelect.value === state.activeConvId);
+  }
+
+  function updateBatchSummary() {
+    el.batchSummary.textContent = state.conversations.length
+      ? '（已选 ' + state.batchChecked.size + '/' + state.conversations.length + '）'
+      : '';
+    syncFooterLabels();
+  }
+
+  function renderBatchList() {
+    const q = el.batchSearch.value.trim().toLowerCase();
+    const list = q
+      ? state.conversations.filter((c) => c.title.toLowerCase().includes(q) || c.id.toLowerCase().includes(q))
+      : state.conversations;
+    el.batchList.innerHTML = '';
+    if (!list.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = '没有匹配的对话';
+      el.batchList.appendChild(empty);
+      updateBatchSummary();
+      return;
+    }
+    for (const c of list) {
+      const checked = state.batchChecked.has(c.id);
+      const row = document.createElement('div');
+      row.className = 'list-item' + (checked ? ' checked' : '');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = checked;
+      cb.addEventListener('change', () => {
+        if (cb.checked) state.batchChecked.add(c.id);
+        else state.batchChecked.delete(c.id);
+        row.classList.toggle('checked', cb.checked);
+        updateBatchSummary();
+      });
+      const body = document.createElement('div');
+      body.className = 'item-body';
+      body.addEventListener('click', () => {
+        cb.checked = !cb.checked;
+        cb.dispatchEvent(new Event('change'));
+      });
+      const titleEl = document.createElement('div');
+      titleEl.className = 'item-preview';
+      titleEl.style.fontWeight = '600';
+      titleEl.textContent = c.title;
+      const meta = document.createElement('div');
+      meta.className = 'item-meta';
+      meta.textContent = [c.updatedLabel, c.sizeLabel].filter(Boolean).join(' · ');
+      body.append(titleEl, meta);
+      row.append(cb, body);
+      el.batchList.appendChild(row);
+    }
+    updateBatchSummary();
   }
 
   function updateTurnSummary() {
-    if (!state.turns.length) {
-      el.turnSummary.textContent = '';
-      return;
-    }
-    el.turnSummary.textContent = '（已选 ' + state.checkedTurns.size + '/' + state.turns.length + '）';
+    el.turnSummary.textContent = state.turns.length
+      ? '（已选 ' + state.checkedTurns.size + '/' + state.turns.length + '）'
+      : '';
   }
 
   function renderTurns() {
@@ -767,8 +816,7 @@ function renderPanelHtml() {
     for (const t of state.turns) {
       const row = document.createElement('div');
       const checked = state.checkedTurns.has(t.index);
-      row.className = 'turn-item' + (checked ? ' checked' : '');
-
+      row.className = 'list-item' + (checked ? ' checked' : '');
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = checked;
@@ -778,35 +826,30 @@ function renderPanelHtml() {
         row.classList.toggle('checked', cb.checked);
         updateTurnSummary();
       });
-
       const body = document.createElement('div');
-      body.className = 'turn-body';
+      body.className = 'item-body';
       body.addEventListener('click', () => {
         cb.checked = !cb.checked;
         cb.dispatchEvent(new Event('change'));
       });
-
       const top = document.createElement('div');
-      top.className = 'turn-top';
+      top.className = 'item-top';
       const num = document.createElement('span');
-      num.className = 'turn-num';
+      num.className = 'item-title-strong';
       num.textContent = 'Turn ' + t.index;
       const tm = document.createElement('span');
       tm.textContent = t.timeLabel || '';
-      top.appendChild(num);
-      top.appendChild(tm);
+      top.append(num, tm);
 
       const prompt = document.createElement('div');
-      prompt.className = 'turn-prompt';
+      prompt.className = 'item-preview';
       prompt.textContent = t.promptPreview || '（无文本提问）';
 
       const meta = document.createElement('div');
-      meta.className = 'turn-meta';
+      meta.className = 'item-meta';
       const stats = document.createElement('span');
-      stats.className = 'turn-stats';
-      const bits = [];
-      if (t.hasReply) bits.push('回复 ' + t.replyLength + ' 字');
-      else bits.push('暂无回复');
+      stats.className = 'item-stats';
+      const bits = [t.hasReply ? ('回复 ' + t.replyLength + ' 字') : '暂无回复'];
       if (t.thinkingCount) bits.push('思考 ' + t.thinkingCount);
       if (t.toolCount) bits.push('工具 ' + t.toolCount);
       stats.textContent = bits.join(' · ');
@@ -818,18 +861,12 @@ function renderPanelHtml() {
       replyBtn.disabled = !t.hasReply;
       replyBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        void doExport({ mode: 'reply', turn: t.index, replyOnly: true, open: true });
+        void doSingleExport({ mode: 'reply', turn: t.index, replyOnly: true, open: true });
       });
 
-      meta.appendChild(stats);
-      meta.appendChild(replyBtn);
-
-      body.appendChild(top);
-      body.appendChild(prompt);
-      body.appendChild(meta);
-
-      row.appendChild(cb);
-      row.appendChild(body);
+      meta.append(stats, replyBtn);
+      body.append(top, prompt, meta);
+      row.append(cb, body);
       el.turnsList.appendChild(row);
     }
     updateTurnSummary();
@@ -899,22 +936,27 @@ function renderPanelHtml() {
           state.selectedConvId = state.conversations[0].id;
         }
       }
+      if (state.batchChecked.size === 0 && state.conversations.length > 0) {
+        state.conversations.slice(0, Math.min(3, state.conversations.length)).forEach((c) => state.batchChecked.add(c.id));
+      }
       renderConvSelect();
+      renderBatchList();
       await loadTurns(state.selectedConvId);
     } catch (err) {
       showStatus('err', '加载对话列表失败：' + err.message);
     }
   }
 
-  async function doExport(overrides) {
+  async function doSingleExport(overrides) {
     if (state.busy) return;
     const convId = el.convSelect.value;
-    if (!convId) {
-      showStatus('err', '请先选择一个对话。');
-      return;
-    }
+    if (!convId) { showStatus('err', '请先选择一个对话。'); return; }
+    const formats = getSelectedFormats();
+    if (!formats.length) { showStatus('err', '请至少选择一种导出格式（HTML / Markdown / JSON）。'); return; }
+
     const payload = Object.assign({
       convId,
+      formats,
       turnIndices: Array.from(state.checkedTurns).sort((a, b) => a - b),
       replyOnly: el.optReplyOnly.checked,
       includeThinking: el.optThinking.checked,
@@ -922,6 +964,8 @@ function renderPanelHtml() {
       embedImages: el.optImages.checked,
       cdn: el.optCdn.checked,
       theme: el.optTheme.value,
+      title: el.optTitle.value.trim(),
+      subtitle: el.optSubtitle.value.trim(),
       outDir: el.optOutdir.value.trim(),
       open: false,
     }, overrides || {});
@@ -932,16 +976,15 @@ function renderPanelHtml() {
     }
 
     setBusy(true);
-    showStatus('', '正在导出 HTML…');
+    showStatus('', '正在导出…');
     try {
-      const res = await apiFetch('/api/export', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      const res = await apiFetch('/api/export', { method: 'POST', body: JSON.stringify(payload) });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || '导出失败');
-      state.lastExport = data;
-      showStatus('ok', '已导出：' + data.scope + '（' + data.sizeFormatted + '）', data);
+      const countLabel = data.results && data.results.length > 1
+        ? data.results.length + ' 个文件（' + data.results.map((r) => r.format.toUpperCase()).join('/') + '）'
+        : data.scope + '（' + data.sizeFormatted + '）';
+      showStatus('ok', '已导出：' + countLabel, data.output, true);
     } catch (err) {
       showStatus('err', '导出失败：' + err.message);
     } finally {
@@ -949,24 +992,58 @@ function renderPanelHtml() {
     }
   }
 
+  async function doBatchExport(openAfter) {
+    if (state.busy) return;
+    const convIds = Array.from(state.batchChecked);
+    if (!convIds.length) { showStatus('err', '请至少勾选一条要批量导出的对话。'); return; }
+    const formats = getSelectedFormats();
+    if (!formats.length) { showStatus('err', '请至少选择一种导出格式（HTML / Markdown / JSON）。'); return; }
+
+    setBusy(true);
+    showStatus('', '正在批量导出 ' + convIds.length + ' 条对话…');
+    try {
+      const res = await apiFetch('/api/batch-export', {
+        method: 'POST',
+        body: JSON.stringify({
+          convIds,
+          formats,
+          generateIndex: el.optBatchIndex.checked,
+          replyOnly: el.optReplyOnly.checked,
+          includeThinking: el.optThinking.checked,
+          includeTools: el.optTools.checked,
+          embedImages: el.optImages.checked,
+          cdn: el.optCdn.checked,
+          theme: el.optTheme.value,
+          outDir: el.optOutdir.value.trim(),
+          open: openAfter,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || '批量导出失败');
+      const primary = data.indexPath || (data.outputs && data.outputs[0]) || '';
+      const msg = '已完成：' + data.exportedCount + ' 条对话 / 共 ' + data.fileCount + ' 个文件' + (data.indexPath ? '（已生成 index.html）' : '');
+      showStatus('ok', msg, primary, Boolean(primary));
+    } catch (err) {
+      showStatus('err', '批量导出失败：' + err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   el.convSearch.addEventListener('input', renderConvSelect);
+  el.batchSearch.addEventListener('input', renderBatchList);
   el.convSelect.addEventListener('change', () => {
     state.selectedConvId = el.convSelect.value;
-    el.currentPill.hidden = !(state.activeConvId && state.selectedConvId === state.activeConvId);
+    el.currentPill.hidden = !(state.tab === 'single' && state.activeConvId && state.selectedConvId === state.activeConvId);
     void loadTurns(state.selectedConvId);
   });
   el.btnRefresh.addEventListener('click', () => void loadConversations(true));
-  el.btnAll.addEventListener('click', () => {
-    state.checkedTurns = new Set(state.turns.map((t) => t.index));
-    renderTurns();
-  });
-  el.btnNone.addEventListener('click', () => {
-    state.checkedTurns.clear();
-    renderTurns();
-  });
-  el.btnLastReply.addEventListener('click', () => {
-    void doExport({ mode: 'reply', replyOnly: true, open: true });
-  });
+  el.btnAll.addEventListener('click', () => { state.checkedTurns = new Set(state.turns.map((t) => t.index)); renderTurns(); });
+  el.btnNone.addEventListener('click', () => { state.checkedTurns.clear(); renderTurns(); });
+  el.btnBatchAll.addEventListener('click', () => { state.batchChecked = new Set(state.conversations.map((c) => c.id)); renderBatchList(); });
+  el.btnBatchNone.addEventListener('click', () => { state.batchChecked.clear(); renderBatchList(); });
+  el.btnLastReply.addEventListener('click', () => void doSingleExport({ mode: 'reply', replyOnly: true, open: true }));
+
   el.btnPickDir.addEventListener('click', async () => {
     el.btnPickDir.disabled = true;
     const prev = el.btnPickDir.textContent;
@@ -991,20 +1068,26 @@ function renderPanelHtml() {
     }
   });
 
-  el.btnExport.addEventListener('click', () => void doExport({ open: false }));
-  el.btnExportOpen.addEventListener('click', () => void doExport({ open: true }));
+  el.btnExport.addEventListener('click', () => {
+    if (state.tab === 'batch') void doBatchExport(false);
+    else void doSingleExport({ open: false });
+  });
+  el.btnExportOpen.addEventListener('click', () => {
+    if (state.tab === 'batch') void doBatchExport(true);
+    else void doSingleExport({ open: true });
+  });
 
   el.btnOpenFile.addEventListener('click', () => {
-    if (!state.lastExport) return;
-    void apiFetch('/api/open', { method: 'POST', body: JSON.stringify({ path: state.lastExport.output }) });
+    if (!state.lastExportPath) return;
+    void apiFetch('/api/open', { method: 'POST', body: JSON.stringify({ path: state.lastExportPath }) });
   });
   el.btnOpenDir.addEventListener('click', () => {
-    if (!state.lastExport) return;
-    void apiFetch('/api/open-folder', { method: 'POST', body: JSON.stringify({ path: state.lastExport.output }) });
+    if (!state.lastExportPath) return;
+    void apiFetch('/api/open-folder', { method: 'POST', body: JSON.stringify({ path: state.lastExportPath }) });
   });
   el.btnCopyPath.addEventListener('click', () => {
-    if (!state.lastExport) return;
-    const text = state.lastExport.output;
+    if (!state.lastExportPath) return;
+    const text = state.lastExportPath;
     const done = () => {
       el.btnCopyPath.textContent = '已复制';
       setTimeout(() => { el.btnCopyPath.textContent = '复制路径'; }, 1200);
@@ -1024,15 +1107,15 @@ function renderPanelHtml() {
     }
   });
   el.btnDownload.addEventListener('click', async () => {
-    if (!state.lastExport) return;
+    if (!state.lastExportPath) return;
     try {
-      const res = await apiFetch('/api/download?path=' + encodeURIComponent(state.lastExport.output));
+      const res = await apiFetch('/api/download?path=' + encodeURIComponent(state.lastExportPath));
       if (!res.ok) throw new Error('下载失败');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      const parts = state.lastExport.output.split(/[\\\\/]/);
+      const parts = state.lastExportPath.split(/[\\\\/]/);
       a.download = parts[parts.length - 1] || 'export.html';
       document.body.appendChild(a);
       a.click();
@@ -1093,7 +1176,7 @@ const server = createServer(async (req, res) => {
 
   try {
     if (req.method === 'GET' && url.pathname === '/api/info') {
-      sendJson(res, 200, { ok: true, defaultOutDir: DEFAULT_OUT_DIR, standalone: isStandalone });
+      sendJson(res, 200, { ok: true, version: '1.3.0', defaultOutDir: DEFAULT_OUT_DIR, standalone: isStandalone });
       return;
     }
 
@@ -1123,6 +1206,7 @@ const server = createServer(async (req, res) => {
           updateTime: c.updateTime,
           updatedLabel: formatLocalTime(c.updateTime),
           sizeBytes: c.sizeBytes,
+          sizeLabel: formatBytes(c.sizeBytes),
         })),
       });
       return;
@@ -1162,21 +1246,72 @@ const server = createServer(async (req, res) => {
         sendJson(res, 400, { error: 'Invalid conversation ID' });
         return;
       }
-      const result = await exportConversation({
-        conv: body.convId,
-        mode: body.mode === 'reply' ? 'reply' : '',
-        turn: Number.isInteger(body.turn) ? body.turn : null,
-        turnIndices: Array.isArray(body.turnIndices) ? body.turnIndices : null,
+      const requestedFormats = Array.isArray(body.formats) && body.formats.length
+        ? body.formats
+        : [body.format || 'html'];
+      const cleanFormats = Array.from(new Set(
+        requestedFormats
+          .map((f) => (f === 'markdown' ? 'md' : String(f).toLowerCase()))
+          .filter((f) => ['html', 'md', 'json'].includes(f))
+      ));
+      if (!cleanFormats.length) {
+        sendJson(res, 400, { error: 'Invalid format(s)' });
+        return;
+      }
+
+      const outDir = typeof body.outDir === 'string' && body.outDir.trim() ? body.outDir.trim() : DEFAULT_OUT_DIR;
+      const results = [];
+      for (const fmt of cleanFormats) {
+        const resItem = await exportConversation({
+          conv: body.convId,
+          format: fmt,
+          mode: body.mode === 'reply' ? 'reply' : '',
+          turn: Number.isInteger(body.turn) ? body.turn : null,
+          turnIndices: Array.isArray(body.turnIndices) ? body.turnIndices : null,
+          replyOnly: body.replyOnly !== false,
+          includeThinking: Boolean(body.includeThinking),
+          includeTools: Boolean(body.includeTools),
+          embedImages: body.embedImages !== false,
+          cdn: Boolean(body.cdn),
+          theme: ['auto', 'light', 'dark'].includes(body.theme) ? body.theme : 'auto',
+          title: typeof body.title === 'string' ? body.title.trim() : '',
+          subtitle: typeof body.subtitle === 'string' ? body.subtitle.trim() : '',
+          outDir,
+          open: false,
+        });
+        exportedFiles.add(path.resolve(resItem.output));
+        results.push(resItem);
+      }
+
+      const primary = results.find((r) => r.format === 'html') || results[0];
+      if (body.open && primary) openInBrowser(primary.output);
+
+      sendJson(res, 200, { ...primary, results });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/batch-export') {
+      const body = await readJsonBody(req);
+      const convIds = Array.isArray(body.convIds) ? body.convIds.filter(validateConvId) : [];
+      if (!convIds.length) {
+        sendJson(res, 400, { error: 'No valid conversation IDs selected' });
+        return;
+      }
+      const outDir = typeof body.outDir === 'string' && body.outDir.trim() ? body.outDir.trim() : DEFAULT_OUT_DIR;
+      const result = await exportBatchConversations({
+        convIds,
+        formats: Array.isArray(body.formats) && body.formats.length ? body.formats : ['html'],
+        generateIndex: body.generateIndex !== false,
         replyOnly: body.replyOnly !== false,
         includeThinking: Boolean(body.includeThinking),
         includeTools: Boolean(body.includeTools),
         embedImages: body.embedImages !== false,
         cdn: Boolean(body.cdn),
         theme: ['auto', 'light', 'dark'].includes(body.theme) ? body.theme : 'auto',
-        outDir: typeof body.outDir === 'string' && body.outDir.trim() ? body.outDir.trim() : DEFAULT_OUT_DIR,
+        outDir,
         open: Boolean(body.open),
       });
-      exportedFiles.add(path.resolve(result.output));
+      for (const p of result.outputs) exportedFiles.add(path.resolve(p));
       sendJson(res, 200, result);
       return;
     }
@@ -1213,8 +1348,9 @@ const server = createServer(async (req, res) => {
       }
       const data = fs.readFileSync(target);
       const filename = path.basename(target);
+      const ext = path.extname(target).toLowerCase();
       res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Type': MIME_MAP[ext] || 'application/octet-stream',
         'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
         'Content-Length': data.length,
       });
@@ -1230,7 +1366,7 @@ const server = createServer(async (req, res) => {
 
 server.listen(LISTEN_PORT, '127.0.0.1', () => {
   const actualPort = server.address().port;
-  console.log(`[agy-html-exporter] sidecar UI listening at http://127.0.0.1:${actualPort}`);
+  console.log(`[agy-html-exporter] sidecar UI v1.3.0 listening at http://127.0.0.1:${actualPort}`);
   if (isStandalone && process.argv.includes('--open')) {
     openInBrowser(`http://127.0.0.1:${actualPort}`);
   }

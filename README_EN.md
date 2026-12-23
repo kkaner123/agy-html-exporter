@@ -29,29 +29,35 @@
 | :---: | :---: |
 | <img src="assets/panel-light.png" width="320" alt="HTML Export side panel light theme" /> | <img src="assets/panel-dark.png" width="320" alt="HTML Export side panel dark theme" /> |
 
-### Exported Standalone HTML
+### Exported Standalone HTML (Interactive Reader)
 
-| Reply-Only (Light Theme) | Full Conversation with Collapsed Thinking & Tools (Dark Theme) |
+| Reply-Only (Light Theme) | Full Conversation with Search & Bookmarks (Dark Theme) |
 | :---: | :---: |
 | <img src="assets/export-reply-light.png" width="430" alt="Exported reply-only HTML light theme" /> | <img src="assets/export-full-dark.png" width="430" alt="Exported full conversation HTML dark theme" /> |
+
+### Batch Archive Hub (`index.html`)
+
+<p align="center">
+  <img src="assets/archive-index.png" width="880" alt="Searchable offline archive index.html" />
+</p>
 
 ---
 
 ## Features
 
 - **Native side-pane UI (no chatting, zero token cost)**
-  - Auto-detects the currently active conversation and supports searching/switching across the latest 100 conversations
-  - Per-turn checkboxes, **Select All / Clear**, **Latest Reply**, and per-turn **Reply Only** shortcuts
-  - Native OS folder picker (**Browse…**) with persistent last-used directory (`localStorage`)
-- **Reply-only by default** for clean reading and sharing
-  - Uncheck **Reply only** to optionally include user prompts, collapsible thinking blocks, and collapsible tool calls
-- **Self-contained, offline-first HTML**
-  - Zero npm dependencies (Node.js 18+ built-ins only)
-  - Strips internal tags (`<USER_REQUEST>`, `<ADDITIONAL_METADATA>`, etc.)
-  - XSS-safe Markdown rendering: headings, GFM tables, blockquotes, GitHub Alerts, nested/task lists, single-pass offline syntax highlighting, copy buttons
-  - Local image Base64 embedding (up to 8 MB per image, 24 MB total)
-  - Light/dark theme toggle, slide-over TOC drawer, print/PDF stylesheet
-  - Optional on-demand CDN button to render **KaTeX** math and **Mermaid** diagrams (zero network requests on open)
+  - Two tabs: **Single Export** and **Batch Archive**
+  - Auto-detects the active conversation; search/switch across the latest 100 conversations
+  - Per-turn checkboxes, **Select All / Clear**, **Latest Reply**, per-turn **Reply Only**, custom **Title & Subtitle**, and native OS folder picker (**Browse…**)
+- **Multi-format export**: Export to **HTML**, **Markdown** (YAML frontmatter), and/or structured **JSON** (`schemaVersion: "1.3"`) in one click
+- **Batch export + searchable archive (`index.html`)**: Bundle multiple conversations into a portable folder with a searchable, filterable, sortable offline `index.html`
+- **Reply-only by default** — uncheck **Reply only** to include prompts, collapsible thinking blocks, and collapsible tool calls
+- **Interactive offline reader**:
+  - Top reading progress bar, full-text search (`Ctrl+K` / `/`) with match highlights & auto-expanding details
+  - Font size (`A-`/`A+`) and reading width controls (`localStorage`)
+  - Per-turn offline bookmarks listed inside the TOC drawer
+  - One-click **Copy MD** (full page) and per-turn **MD / Text** copy buttons
+  - Zero npm dependencies, Base64 image embedding, optional on-demand KaTeX & Mermaid rendering
 
 ## Installation
 

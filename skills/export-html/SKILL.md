@@ -24,6 +24,9 @@ Locate the script relative to this skill directory:
    - **Specific turn**: `--turn <n>` (add `--reply-only` if the user wants only the assistant's reply from that turn).
    - **Turn range**: `--from <start> --to <end>`.
    - **Default content**: reply-only (`--reply-only` is enabled by default, omitting user prompts, thinking, and tool calls). Pass `--with-prompt` if the user wants user messages included, `--with-thinking` / `--with-tools` to include collapsible thinking/tool blocks, or `--full-content` for everything.
+   - **Format**: default is `html`; pass `--format md` (Markdown with YAML frontmatter) or `--format json` (`schemaVersion: "1.3"`) if requested.
+   - **Title / Subtitle**: pass `--title "<title>"` and/or `--subtitle "<subtitle>"` when the user wants custom headers.
+   - **Batch archive**: pass `--batch <id1,id2,...>` to export multiple conversations together with a searchable offline `index.html`.
    - **Output location**:
      - If an active workspace exists, pass `--out-dir "<workspace>/exports"` (unless the user specifies another path with `--out` or `--out-dir`).
      - If no workspace is active, omit `--out-dir` so the script saves to `~/Downloads/agy-exports/`.

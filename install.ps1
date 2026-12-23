@@ -7,16 +7,20 @@ Write-Host "Installing agy-html-exporter..." -ForegroundColor Cyan
 Write-Host "  From: $SourceDir"
 Write-Host "  To:   $TargetDir"
 
-if (Test-Path $TargetDir) {
-  Remove-Item -Path $TargetDir -Recurse -Force
+if (-not (Test-Path $TargetDir)) {
+  New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
 }
-New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
 
 $Items = @('plugin.json', 'README.md', 'assets', 'skills', 'scripts', 'sidecars')
 foreach ($item in $Items) {
   $src = Join-Path $SourceDir $item
-  if (Test-Path $src) {
-    Copy-Item -Path $src -Destination $TargetDir -Recurse -Force
+  $dst = Join-Path $TargetDir $item
+  if (-not (Test-Path $src)) { continue }
+  if ((Get-Item $src).PSIsContainer) {
+    if (-not (Test-Path $dst)) { New-Item -ItemType Directory -Path $dst -Force | Out-Null }
+    Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force
+  } else {
+    Copy-Item -Path $src -Destination $dst -Force
   }
 }
 
