@@ -42,14 +42,14 @@
 
 ### Windows（PowerShell）
 ```powershell
-git clone https://github.com/<your-username>/agy-html-exporter.git
+git clone https://github.com/kkaner123/agy-html-exporter.git
 cd agy-html-exporter
 .\install.ps1
 ```
 
 ### macOS / Linux
 ```bash
-git clone https://github.com/<your-username>/agy-html-exporter.git
+git clone https://github.com/kkaner123/agy-html-exporter.git
 cd agy-html-exporter
 chmod +x install.sh uninstall.sh
 ./install.sh
